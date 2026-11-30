@@ -213,6 +213,80 @@ async function verificationDenial(event, policyOrigin, policyKey) {
 }
 
 // POLICY_URL and POLICY_KEY belong in the Action secret store.
+// BEGIN FARMER LOCAL MFA
+const farmerMfaPurpose = "farmer-sensitive-mfa";
+const farmerMfaAcr = "http://schemas.openid.net/pape/policies/2007/06/multi-factor";
+function farmerMfaRequested(event, continuing) {
+  const transaction = event.transaction || {};
+  const requested = Array.isArray(transaction.acr_values) ? transaction.acr_values
+    : String(transaction.acr_values || "").split(/\s+/).filter(Boolean);
+  return transaction.protocol !== "oauth2-refresh-token" && requested.includes(farmerMfaAcr) ||
+    continuing && Object.hasOwn(transaction.metadata || {}, "onesa_farmer_mfa_purpose");
+}
+
+async function farmerMfaProof(event, api, policyOrigin, policyKey, audience, continuing) {
+  const transaction = event.transaction || {};
+  if (transaction.protocol !== "oidc-basic-profile") throw Error("Interactive Farmer verification required");
+  let nonce, started;
+  if (continuing) {
+    const metadata = transaction.metadata || {};
+    nonce = metadata.onesa_farmer_mfa_nonce;
+    started = metadata.onesa_farmer_mfa_started;
+    if (metadata.onesa_farmer_mfa_purpose !== farmerMfaPurpose ||
+        !Number.isSafeInteger(started) || started <= 0 || started > Date.now() || Date.now() - started >= 300000)
+      throw Error("Farmer verification expired");
+  } else {
+    const requested = Array.isArray(transaction.acr_values) ? transaction.acr_values
+      : String(transaction.acr_values || "").split(/\s+/).filter(Boolean);
+    const prompts = Array.isArray(transaction.prompt) ? transaction.prompt
+      : String(transaction.prompt || "").split(/\s+/).filter(Boolean);
+    const query = event.request?.query || {};
+    nonce = query.nonce;
+    if (requested.length !== 1 || requested[0] !== farmerMfaAcr || !prompts.includes("login") ||
+        prompts.includes("none") || (query.max_age !== "0" && query.max_age !== 0) ||
+        typeof api.transaction?.setMetadata !== "function" || !api.redirect?.canRedirect())
+      throw Error("Fresh Farmer verification required");
+    started = Date.now();
+  }
+  if (typeof nonce !== "string" || !/^[A-Za-z0-9_-]{32,128}$/.test(nonce))
+    throw Error("Original Farmer nonce required");
+  const body = { subject: event.user.user_id, clientId: event.client.client_id, audience,
+    purpose: farmerMfaPurpose, nonce };
+  if (continuing) {
+    body.state = event.request?.query?.state ?? event.request?.body?.state;
+    // This purpose uses the existing server-held state continuation only.
+    if (typeof body.state !== "string" || event.request?.body?.onesa_factor_receipt !== undefined)
+      throw Error("Farmer continuation unavailable");
+  } else {
+    // Primitive transaction metadata survives the provider redirect. Browser
+    // return parameters cannot replace the original intent, nonce or time.
+    api.transaction.setMetadata("onesa_farmer_mfa_purpose", farmerMfaPurpose);
+    api.transaction.setMetadata("onesa_farmer_mfa_nonce", nonce);
+    api.transaction.setMetadata("onesa_farmer_mfa_started", started);
+    body.continuation = "state";
+    body.allowEnrollment = (event.authentication?.methods || []).some(method => {
+      const authenticated = Date.parse(method.timestamp);
+      return method.name === "pwd" && authenticated <= started && started - authenticated <= 300000;
+    });
+  }
+  const response = await fetch(policyOrigin + "/internal/pasofi-authenticator/" + (continuing ? "finish" : "start"), {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(3500),
+    headers: { authorization: "Bearer " + policyKey, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw Error("Farmer factor refused");
+  const proof = await response.json();
+  if (!continuing) {
+    if (typeof proof.ticket !== "string" || !/^[\w-]{43}$/.test(proof.ticket)) throw Error("Invalid Farmer ticket");
+  } else {
+    const now = Math.floor(Date.now() / 1000);
+    if (!Number.isSafeInteger(proof.mfaTime) || proof.mfaTime < Math.floor(started / 1000) ||
+        proof.mfaTime > now || now - proof.mfaTime >= 300) throw Error("Fresh Farmer factor required");
+  }
+  return proof;
+}
+// END FARMER LOCAL MFA
+
 async function applyPolicy(event, api, continuing = false) {
   if (await applyDirectInfrastructureRole(event, api, continuing)) return;
   if (await applyCloudflareInfrastructureRole(event, api, continuing)) return;
@@ -279,6 +353,9 @@ async function applyPolicy(event, api, continuing = false) {
         audience: audience.audience,
         client: event.client.client_id,
         enrollment,
+        // The service interprets this only for the exact registered Farmer
+        // resource and suppresses enrollment before any registration effect.
+        authenticationIntent: farmerMfaRequested(event, continuing) ? farmerMfaPurpose : undefined,
       }),
     });
     if (!result.ok) return deny();
@@ -323,11 +400,20 @@ async function applyPolicy(event, api, continuing = false) {
     event.transaction?.protocol === "oauth2-refresh-token";
   let mfaTime = !pasoFiRenewal && latest > 0 && latest <= Date.now() ? Math.floor(latest / 1000) : 0;
   const now = Math.floor(Date.now() / 1000);
+  const farmerFactor = decision.product === "farmer" && farmerMfaRequested(event, continuing);
+  if (farmerFactor) {
+    try {
+      const proof = await farmerMfaProof(event, api, policyOrigin, POLICY_KEY, resourceAudience, continuing);
+      if (!continuing)
+        return api.redirect.sendUserTo(policyOrigin + "/account/pasofi-authenticator", { query: { ticket: proof.ticket } });
+      mfaTime = proof.mfaTime;
+    } catch { return deny(); }
+  }
   const localProductFactor = (decision.product === "pasofi" || decision.platform_administrator === true) &&
     decision.require_mfa === true &&
     event.transaction?.protocol === "oidc-basic-profile";
-  if (continuing || (localProductFactor &&
-      (decision.platform_administrator === true || !mfaTime || now - mfaTime >= 300))) {
+  if (!farmerFactor && (continuing || (localProductFactor &&
+      (decision.platform_administrator === true || !mfaTime || now - mfaTime >= 300)))) {
     if (!localProductFactor || !continuing && !api.redirect?.canRedirect()) return deny();
     const body = { subject: event.user.user_id, clientId: event.client.client_id, audience: resourceAudience };
     const phase = continuing ? "finish" : "start";

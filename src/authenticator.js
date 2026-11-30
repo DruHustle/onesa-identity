@@ -107,14 +107,15 @@ export function accountAuthenticator(store, key) {
         return { status: "verified", destination: flow.destination, session };
       });
     },
-    startPasoFi(id, client, audience, now, continuation, allowEnrollment) {
+    startPasoFi(id, client, audience, now, continuation, allowEnrollment, context = {}) {
       const ticket = secret();
       const mode = continuation === "state" ? "state" : "receipt";
       const enrollment = mode === "state" && allowEnrollment === true &&
         !store.one("SELECT 1 FROM account_authenticators WHERE id=?", id) ? seal(randomBytes(20), id) : null;
       store.run("DELETE FROM pasofi_authenticator_flows WHERE expires<=?", now);
-      store.run(`INSERT INTO pasofi_authenticator_flows(ticket_hash,id,client,audience,expires,continuation,enrollment)
-        VALUES(?,?,?,?,?,?,?)`, digest(ticket), id, client, audience, now + validity, mode, enrollment);
+      store.run(`INSERT INTO pasofi_authenticator_flows(ticket_hash,id,client,audience,expires,continuation,enrollment,product,purpose,nonce)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`, digest(ticket), id, client, audience, now + validity, mode, enrollment,
+      context.product ?? null, context.purpose ?? null, context.nonce ?? null);
       return ticket;
     },
     bindPasoFi(ticket, state, now) {
@@ -126,16 +127,17 @@ export function accountAuthenticator(store, key) {
       return updated.changes ? browser : null;
     },
     showPasoFi(browser, now) {
-      const flow = store.one(`SELECT f.id,f.csrf,a.email,f.audience,f.continuation,f.enrollment,p.ciphertext IS NOT NULL AS enrolled
+      const flow = store.one(`SELECT f.id,f.csrf,a.email,f.audience,f.product,f.purpose,f.continuation,f.enrollment,p.ciphertext IS NOT NULL AS enrolled
         FROM pasofi_authenticator_flows f JOIN accounts a ON a.id=f.id AND a.status='active'
         LEFT JOIN account_authenticators p ON p.id=f.id
         WHERE f.browser_hash=? AND f.expires>? AND f.verified_at IS NULL`, digest(browser), now);
-      return flow && { csrf: flow.csrf, email: flow.email, audience: flow.audience, enrolled: flow.enrolled, continuation: flow.continuation,
+      return flow && { csrf: flow.csrf, email: flow.email, audience: flow.audience, product: flow.product, purpose: flow.purpose,
+        enrolled: flow.enrolled, continuation: flow.continuation,
         setupKey: !flow.enrolled && flow.enrollment ? base32(open(flow.enrollment, flow.id)) : null };
     },
     verifyPasoFi(browser, code, now) {
       return store.atomic(() => {
-        const flow = store.one(`SELECT f.id,f.state,f.continuation,f.enrollment,f.attempts,p.ciphertext,p.last_counter,l.failures
+        const flow = store.one(`SELECT f.id,f.state,f.product,f.continuation,f.enrollment,f.attempts,p.ciphertext,p.last_counter,l.failures
           FROM pasofi_authenticator_flows f LEFT JOIN account_authenticators p ON p.id=f.id
           JOIN accounts a ON a.id=f.id AND a.status='active'
           LEFT JOIN account_authenticator_limits l ON l.id=f.id AND l.ends_at>?
@@ -154,7 +156,7 @@ export function accountAuthenticator(store, key) {
           store.run("UPDATE account_authenticators SET last_counter=? WHERE id=?", approved, flow.id);
         else {
           store.run("INSERT INTO account_authenticators VALUES(?,?,?,?)", flow.id, flow.enrollment, approved, now);
-          store.audit(flow.id, "authenticator-enrolled", flow.id, { product: "pasofi" });
+          store.audit(flow.id, "authenticator-enrolled", flow.id, { product: flow.product ?? "pasofi" });
         }
         store.run("DELETE FROM account_authenticator_limits WHERE id=?", flow.id);
         store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,receipt_hash=?,enrollment=NULL WHERE browser_hash=?",
@@ -162,12 +164,12 @@ export function accountAuthenticator(store, key) {
         return {status:"verified",state:flow.state,receipt};
       });
     },
-    finishPasoFi(id, client, audience, state, receipt, now) {
+    finishPasoFi(id, client, audience, state, receipt, now, context = {}) {
       const receiptHash = receipt ? digest(receipt) : null;
       return store.one(`DELETE FROM pasofi_authenticator_flows WHERE id=? AND client=? AND audience=?
         AND state=? AND ((continuation='state' AND ? IS NULL) OR (continuation='receipt' AND receipt_hash=?))
-        AND verified_at>? AND expires>? RETURNING verified_at`,
-      id, client, audience, state, receiptHash, receiptHash, now-validity, now);
+        AND purpose IS ? AND nonce IS ? AND verified_at>? AND expires>? RETURNING verified_at`,
+      id, client, audience, state, receiptHash, receiptHash, context.purpose ?? null, context.nonce ?? null, now-validity, now);
     },
   };
 }
