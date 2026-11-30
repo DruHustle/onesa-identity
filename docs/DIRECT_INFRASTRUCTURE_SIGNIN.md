@@ -107,18 +107,34 @@ dashboard. Role revocation takes effect on subsequent authorization issuance;
 the application's session lifetime and immediate session invalidation must be
 accounted for separately.
 
-## Prepared source checkpoint
+## Deployment checkpoint — 2026-11-30
 
-This change is prepared on top of the v16-compatible UserInfo correction in
-PR #76. The live candidate adds one isolated helper and one entry hook. The
-corresponding test verifies that removing those additions restores the v16
-capture byte-for-byte. No Cloudflare or Auth0 live setting is changed by
-merging this source alone.
+This change builds on the v16-compatible UserInfo correction in merged PR #76.
+The direct live Action adds one isolated helper and one entry hook. Removing
+those additions restores the v16 capture byte-for-byte; the historical
+Cloudflare helper and other product policy paths are unchanged.
 
-At this source checkpoint, the direct Action, client callback registration,
-application session gate and Cloudflare Access removal have **not** been
-qualified in production. Record the deployed version and actual browser result
-after the cutover; do not report the local fixtures as completed sign-in.
+| Item | Observed result |
+| --- | --- |
+| Auth0 Action | Onesa Identity Policy Version 17 deployed on November 30 at 15:20 Europe/Berlin; the dashboard reports up to date with Deploy disabled |
+| Direct bindings | All four settings above configured; exact direct callback and signed-out URL saved in the existing Intranet client |
+| Approved-subject Action test | Actual approved Yahoo subject, database connection, exact native UserInfo resource and no MFA methods produced only infrastructure_role=administrator; 244 ms |
+| Unauthorized-subject Action test | QA customer denied with AccessDenied; 156 ms |
+| Application gate | Worker version c98e34b5-2bf4-4fcf-b28c-575e5b4f875e deployed at 100% on 2026-11-30T14:25:13Z (15:25:13 Europe/Berlin); deployed bundle read back against the reviewed source |
+| Cloudflare Access removal | Target application a060c1fd-0461-4f19-b259-4c0833ef3287 deleted after the application's own gate was deployed |
+| Anonymous API check | Before an application session existed, /api/status denied access with the response {"error":"sign_in_required"} |
+| Direct browser admission | Visiting / reused the approved Yahoo user's existing Auth0 database session and opened the infrastructure dashboard with ADMINISTRATOR shown and live health JavaScript succeeding |
+| Observed login path | The successful direct browser flow showed no Cloudflare Access page or MFA prompt |
+
+The deployed direct Action source has SHA-256
+c46cd47ad8d99b7279c0eac2c108eaa200dfa81cd09a4047525d84c952de92d6.
+
+The browser result establishes direct admission using an existing approved
+Onesa database session and denial of an anonymous private API request. A fresh
+password entry and logout were **not exercised in this browser check**. The
+unauthorized-customer result above is an Auth0 built-in Action test, not a
+completed negative browser login. These limits remain distinct from the
+automated session tests and source validation.
 
 ## Validation
 
