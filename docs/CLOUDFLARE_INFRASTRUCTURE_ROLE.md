@@ -1,5 +1,11 @@
 # Cloudflare infrastructure role assertion
 
+**Superseded for it-infrastructure.onesa.eu on November 30, 2026:** the owner
+requested direct Onesa email/password sign-in without Cloudflare Access.
+See [DIRECT_INFRASTRUCTURE_SIGNIN.md](DIRECT_INFRASTRUCTURE_SIGNIN.md). This
+document records the preceding deployment and retained rollback mechanism;
+its Cloudflare MFA requirements apply only while that old gate is active.
+
 The infrastructure dashboard can use an existing confidential Onesa client
 already registered for the Portal resource. The Action adds a **role-only**
 ID-token claim for one exact Cloudflare callback. Cloudflare Access remains

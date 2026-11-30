@@ -1,4 +1,74 @@
 // Install in a dedicated Onesa Auth0 tenant, including refresh-token exchanges.
+// BEGIN DIRECT INFRASTRUCTURE ROLE
+/**
+ * Role-only assertion for the direct infrastructure callback. This application
+ * uses the owner-approved email/password flow, without a second-factor gate.
+ * This assertion is neither MFA proof nor permission to call a product API.
+ * Missing client/callback settings leave existing application flows untouched.
+ */
+async function applyDirectInfrastructureRole(event, api, continuing) {
+  const settings = event.secrets || {};
+  const client = settings.INFRASTRUCTURE_DIRECT_CLIENT_ID;
+  const callback = settings.INFRASTRUCTURE_DIRECT_CALLBACK;
+  if (typeof client !== "string" || !client || typeof callback !== "string" || !callback ||
+      event.client?.client_id !== client || event.transaction?.redirect_uri !== callback)
+    return false;
+  const deny = () => api.access.deny("Onesa access is unavailable for this application.");
+  try {
+    const redirect = new URL(callback);
+    const audience = settings.INFRASTRUCTURE_DIRECT_AUDIENCE;
+    const resource = new URL(audience);
+    const userinfo = settings.INFRASTRUCTURE_DIRECT_USERINFO_RESOURCE;
+    const profile = userinfo === undefined ? null : new URL(userinfo);
+    const origin = new URL(settings.POLICY_ORIGIN);
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(client) ||
+        redirect.protocol !== "https:" || redirect.username || redirect.password || redirect.port ||
+        callback !== "https://it-infrastructure.onesa.eu/auth/callback" ||
+        resource.protocol !== "https:" || audience !== resource.origin || resource.username || resource.password ||
+        (profile && (profile.protocol !== "https:" || profile.username || profile.password ||
+          profile.port || profile.search || profile.hash ||
+          !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)?\.auth0\.com$/.test(profile.hostname) ||
+          userinfo !== profile.origin + "/userinfo")) ||
+        origin.protocol !== "https:" || origin.username || origin.password ||
+        ![origin.origin, origin.origin + "/"].includes(settings.POLICY_ORIGIN) ||
+        settings.POLICY_URL !== origin.origin + "/internal/decision" ||
+        typeof settings.POLICY_KEY !== "string" || !settings.POLICY_KEY ||
+        continuing || event.transaction?.protocol !== "oidc-basic-profile" ||
+        event.connection?.strategy !== "auth0" || event.user?.email_verified !== true ||
+        typeof event.user?.user_id !== "string" || !event.user.user_id || event.user.user_id.length > 512 ||
+        (event.resource_server?.identifier && event.resource_server.identifier !== userinfo) ||
+        Object.hasOwn(event.request?.query || {}, "audience") ||
+        Object.hasOwn(event.request?.body || {}, "audience") ||
+        typeof api.idToken?.setCustomClaim !== "function") {
+      deny();
+      return true;
+    }
+    const response = await fetch(settings.POLICY_URL, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(3500),
+      headers: { authorization: "Bearer " + settings.POLICY_KEY, "content-type": "application/json" },
+      // No enrollment or browser-supplied audience. Identity resolves the live
+      // grant for this exact provider subject, registered client and resource.
+      body: JSON.stringify({ subject: event.user.user_id, audience, client }),
+    });
+    if (!response.ok) {
+      deny();
+      return true;
+    }
+    const decision = await response.json();
+    if (decision?.selfservice === true || typeof decision?.user_id !== "string" || !decision.user_id ||
+        decision.product !== "portal" || !Array.isArray(decision.roles) || decision.roles.length !== 1 ||
+        !["administrator", "owner"].includes(decision.roles[0])) {
+      deny();
+      return true;
+    }
+    api.idToken.setCustomClaim("https://onesa.eu/claims/infrastructure_role", decision.roles[0]);
+  } catch {
+    deny();
+  }
+  // Do not run product issuance, emit infrastructure_admin, or assert MFA.
+  return true;
+}
+// END DIRECT INFRASTRUCTURE ROLE
 // BEGIN CLOUDFLARE INFRASTRUCTURE ROLE
 /**
  * Role-only assertion for one Cloudflare Access callback. Access must enforce
@@ -144,6 +214,7 @@ async function verificationDenial(event, policyOrigin, policyKey) {
 
 // POLICY_URL and POLICY_KEY belong in the Action secret store.
 async function applyPolicy(event, api, continuing = false) {
+  if (await applyDirectInfrastructureRole(event, api, continuing)) return;
   if (await applyCloudflareInfrastructureRole(event, api, continuing)) return;
   const deny = () =>
     api.access.deny("Onesa access is unavailable for this application.");
