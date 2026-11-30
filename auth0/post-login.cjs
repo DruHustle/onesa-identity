@@ -17,12 +17,18 @@ async function applyCloudflareInfrastructureRole(event, api, continuing) {
     const redirect = new URL(callback);
     const audience = settings.CLOUDFLARE_INFRASTRUCTURE_AUDIENCE;
     const resource = new URL(audience);
+    const userinfo = settings.CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE;
+    const profile = userinfo === undefined ? null : new URL(userinfo);
     const origin = new URL(settings.POLICY_ORIGIN);
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(client) ||
         redirect.protocol !== "https:" || redirect.username || redirect.password || redirect.port ||
         !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$/.test(redirect.hostname) ||
         callback !== redirect.origin + "/cdn-cgi/access/callback" ||
         resource.protocol !== "https:" || audience !== resource.origin || resource.username || resource.password ||
+        (profile && (profile.protocol !== "https:" || profile.username || profile.password ||
+          profile.port || profile.search || profile.hash ||
+          !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)?\.auth0\.com$/.test(profile.hostname) ||
+          userinfo !== profile.origin + "/userinfo")) ||
         origin.protocol !== "https:" || origin.username || origin.password ||
         ![origin.origin, origin.origin + "/"].includes(settings.POLICY_ORIGIN) ||
         settings.POLICY_URL !== origin.origin + "/internal/decision" ||
@@ -30,7 +36,7 @@ async function applyCloudflareInfrastructureRole(event, api, continuing) {
         continuing || event.transaction?.protocol !== "oidc-basic-profile" ||
         event.user?.email_verified !== true ||
         typeof event.user?.user_id !== "string" || !event.user.user_id || event.user.user_id.length > 512 ||
-        event.resource_server?.identifier ||
+        (event.resource_server?.identifier && event.resource_server.identifier !== userinfo) ||
         Object.hasOwn(event.request?.query || {}, "audience") ||
         Object.hasOwn(event.request?.body || {}, "audience") ||
         typeof api.idToken?.setCustomClaim !== "function") {

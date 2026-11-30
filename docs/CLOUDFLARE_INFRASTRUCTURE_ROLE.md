@@ -37,7 +37,7 @@ the existing product policy and MFA logic.
 | Negative browser qualification | At 2026-11-30T11:50:01.717Z, the QA browser session used the exact Intranet client and Cloudflare callback with OIDC scopes and S256; Auth0 recorded Failed Login and denied the QA subject |
 | Positive browser qualification | Fresh dashboard sign-in reaches Onesa login at auth.onesa.eu; the approved user's password/MFA entry and dashboard admission remain pending |
 
-The deployed live candidate has SHA-256
+The v13 live candidate has SHA-256
 db2012b5bd6fee0db991a7a9b5f73b8c0189e5048ebdbd31986cc2482921bc74.
 These live Action tests establish the policy decision and emitted commands;
 they do not establish that the user's browser completed Cloudflare MFA or
@@ -49,16 +49,59 @@ the preceding Auth0 denial left no authorization code to exchange. This
 observation is not evidence of an incorrect provider secret. The QA session
 was then signed out through the normal Account UI and Auth0 confirmation.
 
+## Default UserInfo resource correction — 2026-11-30
+
+The approved user's real login at 11:58:46 failed before the policy lookup.
+Temporary Action versions v14/v15 confirmed that the client, callback, browser
+code flow and verified email matched, and that neither request.query nor
+request.body contained an audience. Auth0 nevertheless populated
+resource_server.identifier with https://onesa.eu.auth0.com/userinfo.
+This built-in profile resource is not a requested product API audience.
+The earlier guard rejected every populated resource identifier; its passing
+unit fixtures had omitted this real event shape.
+
+The correction adds an optional, exact
+CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE setting. Only a canonical HTTPS
+native Auth0 tenant origin followed by /userinfo is valid, without credentials,
+an explicit port, a query or a fragment. A matching callback may have no
+resource identifier or that exact configured profile identifier. Other resource
+identifiers and every explicit query/body audience remain denied. The setting
+does not activate the branch without the required client, callback and Portal
+audience bindings.
+
+The clean v2 live candidate is reconstructed from the original captured Action
+plus the corrected helper and entry hook. It contains none of the temporary
+diagnostic code. Repository and live-candidate tests cover the actual
+default-profile shape, the unset optional setting, a different tenant/API
+resource, explicit audiences and malformed profile URLs.
+
+| Correction checkpoint | Observed result |
+| --- | --- |
+| Auth0 deployment | Onesa Identity Policy Version 16 deployed on November 30 at 13:18 Europe/Berlin; the Action reports up to date |
+| Exact profile binding | CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE configured as https://onesa.eu.auth0.com/userinfo |
+| Clean source | Temporary v14/v15 diagnostic code removed |
+| Live default-profile tests | The approved subject received only infrastructure_role=administrator; the QA subject was denied |
+| Browser qualification | The real browser retry and successful dashboard admission remained pending at this checkpoint |
+
+The deployed clean v2 source has SHA-256
+ae1f48b99f6312792615eba599a4b33fd3a0fc8a532cc53540dfccfec5c5d92f.
+The live Action tests verify role issuance and denial with the actual resource
+context; they do not establish a completed Cloudflare MFA or dashboard session.
+
 ## Action settings
 
-Set these three nonsecret values in the existing Policy Action settings store.
-They default to off. A missing or invalid value cannot produce a role claim.
+Set the three required nonsecret bindings below in the existing Policy Action
+settings store. They default to off. A missing or invalid required value cannot
+produce a role claim. Configure the optional fourth value when the tenant
+supplies its built-in profile resource; leaving it unset allows only an absent
+resource identifier.
 
 | Setting | Reviewed production value |
 | --- | --- |
 | CLOUDFLARE_INFRASTRUCTURE_CLIENT_ID | TD2esCUCjqrcbphJs7Lyo8VWyDuJiiS0 |
 | CLOUDFLARE_INFRASTRUCTURE_CALLBACK | https://andrewgotora.cloudflareaccess.com/cdn-cgi/access/callback |
 | CLOUDFLARE_INFRASTRUCTURE_AUDIENCE | https://api.portal.onesa.eu |
+| CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE (optional) | https://onesa.eu.auth0.com/userinfo |
 
 Keep the existing POLICY_URL, POLICY_ORIGIN and POLICY_KEY values in the Action
 secret store. The new branch accepts only the configured canonical HTTPS policy
@@ -68,9 +111,11 @@ never sent to a different destination or followed through a redirect.
 The callback selector uses Auth0's transaction.redirect_uri, not
 request.query.redirect_uri. Only the exact client and callback enter this path.
 That transaction must use the browser authorization-code protocol, have a
-verified email and provider subject, and contain no explicit API audience in
-resource_server, request.query or request.body. Redirect continuations,
-refresh-token and noninteractive grants cannot use this role-only branch.
+verified email and provider subject, and contain no explicit audience in
+request.query or request.body. Its resource_server.identifier may be absent
+or equal to the exact configured default profile resource; every other value
+is denied. Redirect continuations, refresh-token and noninteractive grants
+cannot use this role-only branch.
 
 The policy request contains only subject, client and the fixed configured
 Portal audience. The response must contain user_id, product=portal and exactly
@@ -116,7 +161,8 @@ precedence in:
    client settings and credentials.
 3. Capture the bound live Policy Action. Add only the role helper and its entry
    hook before existing shortcuts; preserve every other live flow. Set the
-   three values above. Do not replace the whole live Action with a repository
+   three required values above and the observed native UserInfo resource when
+   present. Do not replace the whole live Action with a repository
    revision that contains unrelated changes.
 4. Run the focused tests below and the Auth0 Action tests against the live
    policy service. A successful synthetic Action test proves policy and claim

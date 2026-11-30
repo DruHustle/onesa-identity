@@ -17,6 +17,7 @@ const clientId = "onesa-intranet-confidential-client";
 const accountId = "rJDO4bCpQpsJpcIhjMrniqobc5ELEup3";
 const callback = "https://onesatest.cloudflareaccess.com/cdn-cgi/access/callback";
 const audience = "https://api.portal.onesa.test";
+const userinfoResource = "https://onesa.eu.auth0.com/userinfo";
 const allowed = {
   user_id: "c9228273-0b80-4fa9-bdbd-41abf2d14f26", product: "portal", roles: ["administrator"], require_mfa: true,
 };
@@ -91,6 +92,96 @@ for (const [label, code] of variants) {
     assert.equal(result.idClaims[ns + "mfa_time"], undefined);
   });
 
+  test(label + ": Auth0's configured default UserInfo resource permits only the role-only callback", async () => {
+    for (const identifier of [undefined, userinfoResource]) {
+      const event = eventFixture();
+      event.secrets.CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE = userinfoResource;
+      if (identifier) event.resource_server = { identifier };
+      const result = await execute(code, event);
+      assert.deepEqual(result.denials, []);
+      assert.deepEqual(result.idClaims, { [ns + "infrastructure_role"]: "administrator" });
+      assert.deepEqual(result.accessClaims, {});
+      assert.deepEqual(result.mfa, []);
+      assert.deepEqual(result.redirects, []);
+      assert.equal(result.requests.length, 1);
+      assert.deepEqual(result.requests[0].body, {
+        subject: "auth0|infrastructure-test", audience, client: clientId,
+      });
+    }
+  });
+
+  test(label + ": UserInfo must be explicitly configured and cannot admit a different API resource", async () => {
+    const unconfigured = eventFixture();
+    unconfigured.resource_server = { identifier: userinfoResource };
+    const off = await execute(code, unconfigured);
+    assert.equal(off.denials.length, 1);
+    assert.deepEqual(off.requests, []);
+    assert.deepEqual(off.idClaims, {});
+    for (const identifier of [
+      audience,
+      "https://api.other.onesa.test",
+      "https://other-tenant.eu.auth0.com/userinfo",
+      "https://auth.onesa.eu/userinfo",
+      userinfoResource + "/",
+      userinfoResource + "?audience=portal",
+    ]) {
+      const event = eventFixture();
+      event.secrets.CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE = userinfoResource;
+      event.resource_server = { identifier };
+      const result = await execute(code, event);
+      assert.equal(result.denials.length, 1);
+      assert.deepEqual(result.requests, []);
+      assert.deepEqual(result.idClaims, {});
+      assert.deepEqual(result.accessClaims, {});
+    }
+  });
+
+  test(label + ": the allowed default UserInfo resource never permits an explicit query or body audience", async () => {
+    for (const input of ["query", "body"]) {
+      for (const explicitAudience of [userinfoResource, audience, "", null]) {
+        const event = eventFixture();
+        event.secrets.CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE = userinfoResource;
+        event.resource_server = { identifier: userinfoResource };
+        event.request[input] = { audience: explicitAudience };
+        const result = await execute(code, event);
+        assert.equal(result.denials.length, 1);
+        assert.deepEqual(result.requests, []);
+        assert.deepEqual(result.idClaims, {});
+        assert.deepEqual(result.accessClaims, {});
+      }
+    }
+  });
+
+  test(label + ": the optional UserInfo binding requires an exact canonical native Auth0 profile URL", async () => {
+    for (const value of [
+      null, "", "not-a-url",
+      userinfoResource.replace("https:", "http:"),
+      userinfoResource.replace("https://", "https://user:password@"),
+      userinfoResource.replace(".com/", ".com:443/"),
+      userinfoResource.replace(".com/", ".com:8443/"),
+      userinfoResource.replace(".com/", ".com.evil.test/"),
+      userinfoResource.replace(".com/", ".com./"),
+      userinfoResource.replace("onesa.", "ONESA."),
+      "https://auth.onesa.eu/userinfo",
+      "https://auth0.com/userinfo",
+      "https://api.portal.onesa.test/userinfo",
+      userinfoResource + "/",
+      userinfoResource + "?extra=1",
+      userinfoResource + "#profile",
+      userinfoResource.replace("/userinfo", "/%75serinfo"),
+      userinfoResource.replace("/userinfo", "/v2/userinfo"),
+    ]) {
+      const event = eventFixture();
+      event.secrets.CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE = value;
+      event.resource_server = { identifier: value };
+      const result = await execute(code, event);
+      assert.equal(result.denials.length, 1);
+      assert.deepEqual(result.requests, []);
+      assert.deepEqual(result.idClaims, {});
+      assert.deepEqual(result.accessClaims, {});
+    }
+  });
+
   test(label + ": wrong client or any nonexact callback stays outside the role branch", async () => {
     for (const change of [
       event => { event.client.client_id = accountId; },
@@ -118,6 +209,8 @@ for (const [label, code] of variants) {
       "CLOUDFLARE_INFRASTRUCTURE_AUDIENCE"]) {
       const event = eventFixture();
       delete event.secrets[key];
+      event.secrets.CLOUDFLARE_INFRASTRUCTURE_USERINFO_RESOURCE = userinfoResource;
+      event.resource_server = { identifier: userinfoResource };
       const result = await execute(code, event, { decision: { selfservice: true } });
       assert.equal(result.idClaims[ns + "infrastructure_role"], undefined);
       assert.deepEqual(result.accessClaims, {});
