@@ -1,5 +1,11 @@
 # Onesa Portal admin SSO for infrastructure consoles
 
+For the owner's November 30 decision to use direct Onesa email/password on
+it-infrastructure.onesa.eu, see
+[DIRECT_INFRASTRUCTURE_SIGNIN.md](DIRECT_INFRASTRUCTURE_SIGNIN.md).
+That scoped replacement supersedes the dashboard's Cloudflare Access design
+below. The separate Portainer integration is unchanged.
+
 For the callback-scoped integration that reuses a registered confidential
 client and retains independent MFA in Cloudflare Access, see
 [CLOUDFLARE_INFRASTRUCTURE_ROLE.md](CLOUDFLARE_INFRASTRUCTURE_ROLE.md).
