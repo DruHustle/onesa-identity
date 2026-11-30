@@ -1,5 +1,11 @@
 # Onesa Portal admin SSO for infrastructure consoles
 
+For the callback-scoped integration that reuses a registered confidential
+client and retains independent MFA in Cloudflare Access, see
+[CLOUDFLARE_INFRASTRUCTURE_ROLE.md](CLOUDFLARE_INFRASTRUCTURE_ROLE.md).
+That integration emits a distinct role-only claim; the legacy MFA assertion
+described below keeps its original meaning.
+
 This integration is **not active merely because the source files are merged**.
 Production cutover is fail-closed and requires an approved Auth0 client,
 role-claim readback, Cloudflare Access policy, and real-browser qualification.

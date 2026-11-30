@@ -1,4 +1,68 @@
 // Install in a dedicated Onesa Auth0 tenant, including refresh-token exchanges.
+// BEGIN CLOUDFLARE INFRASTRUCTURE ROLE
+/**
+ * Role-only assertion for one Cloudflare Access callback. Access must enforce
+ * its own independent MFA; this is neither MFA proof nor an API permission.
+ * Missing client/callback settings leave existing application flows untouched.
+ */
+async function applyCloudflareInfrastructureRole(event, api, continuing) {
+  const settings = event.secrets || {};
+  const client = settings.CLOUDFLARE_INFRASTRUCTURE_CLIENT_ID;
+  const callback = settings.CLOUDFLARE_INFRASTRUCTURE_CALLBACK;
+  if (typeof client !== "string" || !client || typeof callback !== "string" || !callback ||
+      event.client?.client_id !== client || event.transaction?.redirect_uri !== callback)
+    return false;
+  const deny = () => api.access.deny("Onesa access is unavailable for this application.");
+  try {
+    const redirect = new URL(callback);
+    const audience = settings.CLOUDFLARE_INFRASTRUCTURE_AUDIENCE;
+    const resource = new URL(audience);
+    const origin = new URL(settings.POLICY_ORIGIN);
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(client) ||
+        redirect.protocol !== "https:" || redirect.username || redirect.password || redirect.port ||
+        !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$/.test(redirect.hostname) ||
+        callback !== redirect.origin + "/cdn-cgi/access/callback" ||
+        resource.protocol !== "https:" || audience !== resource.origin || resource.username || resource.password ||
+        origin.protocol !== "https:" || origin.username || origin.password ||
+        ![origin.origin, origin.origin + "/"].includes(settings.POLICY_ORIGIN) ||
+        settings.POLICY_URL !== origin.origin + "/internal/decision" ||
+        typeof settings.POLICY_KEY !== "string" || !settings.POLICY_KEY ||
+        continuing || event.transaction?.protocol !== "oidc-basic-profile" ||
+        event.user?.email_verified !== true ||
+        typeof event.user?.user_id !== "string" || !event.user.user_id || event.user.user_id.length > 512 ||
+        event.resource_server?.identifier ||
+        Object.hasOwn(event.request?.query || {}, "audience") ||
+        Object.hasOwn(event.request?.body || {}, "audience") ||
+        typeof api.idToken?.setCustomClaim !== "function") {
+      deny();
+      return true;
+    }
+    const response = await fetch(settings.POLICY_URL, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(3500),
+      headers: { authorization: "Bearer " + settings.POLICY_KEY, "content-type": "application/json" },
+      // No enrollment or browser-supplied audience. Identity resolves the live
+      // grant for this exact provider subject, registered client and resource.
+      body: JSON.stringify({ subject: event.user.user_id, audience, client }),
+    });
+    if (!response.ok) {
+      deny();
+      return true;
+    }
+    const decision = await response.json();
+    if (decision?.selfservice === true || typeof decision?.user_id !== "string" || !decision.user_id ||
+        decision.product !== "portal" || !Array.isArray(decision.roles) || decision.roles.length !== 1 ||
+        !["administrator", "owner"].includes(decision.roles[0])) {
+      deny();
+      return true;
+    }
+    api.idToken.setCustomClaim("https://onesa.eu/claims/infrastructure_role", decision.roles[0]);
+  } catch {
+    deny();
+  }
+  // Do not run product issuance, emit infrastructure_admin, or assert MFA.
+  return true;
+}
+// END CLOUDFLARE INFRASTRUCTURE ROLE
 /**
  * Infrastructure applications authorize against the existing Portal resource.
  * Cloudflare Access and the Portainer owner client have independent bindings.
@@ -74,6 +138,7 @@ async function verificationDenial(event, policyOrigin, policyKey) {
 
 // POLICY_URL and POLICY_KEY belong in the Action secret store.
 async function applyPolicy(event, api, continuing = false) {
+  if (await applyCloudflareInfrastructureRole(event, api, continuing)) return;
   const deny = () =>
     api.access.deny("Onesa access is unavailable for this application.");
   const { POLICY_URL, POLICY_ORIGIN, POLICY_KEY } = event.secrets || {};
