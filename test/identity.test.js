@@ -2426,6 +2426,24 @@ test("provider cancellation retry preserves invitation and restricts return dest
   assert.ok((await denied.text()).includes('href="/login"'));
 });
 
+test("completing another sign-in retires only the Account session replaced in that browser", async t => {
+  const { call, login } = await fixture(t);
+  const firstBrowser = await login("member", "/account");
+  const otherBrowser = await login("member", "/account");
+  const start = await call("/login", "GET", undefined, { cookie: firstBrowser.cookie });
+  const flow = start.headers.getSetCookie()[0].split(";")[0];
+  const state = new URL(start.headers.get("location")).searchParams.get("state");
+  const signedIn = await call("/callback?code=controlled&state=" + state, "GET", undefined,
+    { cookie: [firstBrowser.cookie, flow].join("; ") });
+  assert.equal(signedIn.status, 303);
+  const replacement = signedIn.headers.getSetCookie()[0].split(";")[0];
+  assert.notEqual(replacement, firstBrowser.cookie);
+  const account = async cookie => (await call("/account", "GET", undefined, { cookie })).text();
+  assert.match(await account(firstBrowser.cookie), /<h1>Sign in<\/h1>/);
+  assert.match(await account(replacement), /member@onesa.test/);
+  assert.match(await account(otherBrowser.cookie), /member@onesa.test/);
+});
+
 test("Account revokes the local session before the optional Auth0 sign-out handoff", async (t) => {
   for (const auth0LogoutEnabled of [false, true]) {
     const { call, login } = await fixture(t, { auth0LogoutEnabled });

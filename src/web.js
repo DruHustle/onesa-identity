@@ -764,10 +764,10 @@ export function createApp(store, env, client = authClient(env)) {
         if (env.connection) params.connection = env.connection;
       }
       const emailVerification = p === "/login" ? url.searchParams.get("email_verification") : null;
-      if (emailVerification === "continue" || (emailVerification === "resend" && env.verification)) {
+      if (emailVerification === "resend" && env.verification) {
         params.prompt = "login";
         params.max_age = "0";
-        if (emailVerification === "resend") params.onesa_email_verification = "resend";
+        params.onesa_email_verification = "resend";
       }
       if (p === "/step-up" || p === "/verify-factor") {
         const now = Date.now();
@@ -923,15 +923,17 @@ export function createApp(store, env, client = authClient(env)) {
       if (invitedAgent) store.requestProductStaff(user.id);
       const session = secret(),
         csrf = secret();
-      store.run("DELETE FROM sessions WHERE expires<=?", now);
-      store.run(
-        "INSERT INTO sessions VALUES(?,?,?,?,?)",
-        digest(session),
-        user.id,
-        csrf,
-        now + 1800000,
-        factorVerified ? factor : 0,
-      );
+      store.atomic(() => {
+        store.run("DELETE FROM sessions WHERE expires<=? OR hash=?", now, digest(readCookie(req, "session")));
+        store.run(
+          "INSERT INTO sessions VALUES(?,?,?,?,?)",
+          digest(session),
+          user.id,
+          csrf,
+          now + 1800000,
+          factorVerified ? factor : 0,
+        );
+      });
       if (accessRequest?.role === "agent") target.searchParams.delete("invite");
       const cookies = [cookie("session", session, 1800)];
       if (stateCookie) cookies.push(cookie("flow-" + state, "", 0));
