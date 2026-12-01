@@ -19,7 +19,7 @@ const callback = "https://it-infrastructure.onesa.eu/auth/callback";
 const audience = "https://api.portal.onesa.test";
 const userinfo = "https://onesa.eu.auth0.com/userinfo";
 const allowed = {
-  user_id: "c9228273-0b80-4fa9-bdbd-41abf2d14f26", product: "portal", roles: ["administrator"], require_mfa: true,
+  user_id: "c9228273-0b80-4fa9-bdbd-41abf2d14f26", product: "portal", roles: ["administrator"], require_mfa: true, infrastructure_grant: "assigned",
 };
 const timestamp = Date.now();
 const json = value => JSON.parse(JSON.stringify(value));
@@ -27,7 +27,7 @@ const json = value => JSON.parse(JSON.stringify(value));
 function eventFixture() {
   return {
     client: { client_id: clientId },
-    connection: { strategy: "auth0" },
+    connection: { strategy: "auth0", name: "Username-Password-Authentication" },
     user: { user_id: "auth0|infrastructure-test", email: "fixture@onesa.test", email_verified: true },
     authentication: { methods: [] },
     transaction: { protocol: "oidc-basic-profile", redirect_uri: callback, prompt: [], acr_values: [] },
@@ -83,13 +83,13 @@ for (const [label, code] of variants) {
     for (const role of ["administrator", "owner"]) {
       const result = await execute(code, eventFixture(), { decision: { ...allowed, roles: [role] } });
       assert.deepEqual(result.denials, []);
-      assert.deepEqual(result.idClaims, { [ns + "infrastructure_role"]: role });
+      assert.deepEqual(result.idClaims, { [ns + "infrastructure_role"]: role, [ns + "infrastructure_grant"]: "assigned" });
       assert.deepEqual(result.accessClaims, {});
       assert.deepEqual(result.redirects, []);
       assert.deepEqual(result.mfa, []);
       assert.deepEqual(result.requests, [{
         url: "https://account.onesa.test/internal/decision", method: "POST", redirect: "error",
-        body: { subject: "auth0|infrastructure-test", audience, client: clientId },
+        body: { subject: "auth0|infrastructure-test", audience, client: clientId, authenticationIntent: "infrastructure-admin" },
         authorization: "Bearer fixture-secret",
       }]);
     }
@@ -101,10 +101,20 @@ for (const [label, code] of variants) {
       const event = eventFixture();
       event.authentication.methods = methods;
       const result = await execute(code, event);
-      assert.deepEqual(result.idClaims, { [ns + "infrastructure_role"]: "administrator" });
+      assert.deepEqual(result.idClaims, { [ns + "infrastructure_role"]: "administrator", [ns + "infrastructure_grant"]: "assigned" });
       assert.deepEqual(result.accessClaims, {});
       assert.deepEqual(result.mfa, []);
       assert.deepEqual(result.redirects, []);
+    }
+  });
+
+  test(label + ": verified external email is accepted only with an assigned Onesa administrator grant", async () => {
+    const event = eventFixture();
+    event.user.email = "synthetic-approved@yahoo.com";
+    assert.equal((await execute(code, event)).idClaims[ns + "infrastructure_grant"], "assigned");
+    for (const email of ["synthetic-customer@yahoo.com", "synthetic-customer@onesa.eu"]) {
+      event.user.email = email;
+      assertDenied(await execute(code, event, {decision: {...allowed, roles: ["viewer"]}}), 1);
     }
   });
 
@@ -203,6 +213,10 @@ for (const [label, code] of variants) {
   test(label + ": unverified users, social connections and noninteractive flows are denied", async () => {
     for (const change of [
       event => { event.user.email_verified = false; },
+      event => { delete event.user.email; },
+      event => { event.user.email = "admin"; },
+      event => { event.user.user_id = "google-oauth2|synthetic"; },
+      event => { event.connection.name = "Other-database"; },
       event => { delete event.user; },
       event => { event.user.user_id = ""; },
       event => { event.user.user_id = "x".repeat(513); },
@@ -221,7 +235,7 @@ for (const [label, code] of variants) {
 
   test(label + ": no self-service, wrong-product, missing or ambiguous role decision grants access", async () => {
     for (const decision of [null, {}, { selfservice: true }, { ...allowed, selfservice: true },
-      { ...allowed, user_id: "" }, { ...allowed, product: "pasofi" },
+      { ...allowed, user_id: "" }, { ...allowed, product: "pasofi" }, { ...allowed, infrastructure_grant: undefined },
       { ...allowed, roles: [] }, { ...allowed, roles: ["viewer"] }, { ...allowed, roles: ["editor"] },
       { ...allowed, roles: ["administrator", "owner"] }, { ...allowed, roles: "administrator" }]) {
       assertDenied(await execute(code, eventFixture(), { decision }), 1);
@@ -239,13 +253,15 @@ for (const [label, code] of variants) {
 }
 
 if (liveCandidate) {
-  test("direct live patch preserves v16 byte-for-byte outside its helper and entry hook", () => {
+  test("the captured live Action changes only in its direct infrastructure helper", () => {
     const begin = "// BEGIN DIRECT INFRASTRUCTURE ROLE\n";
     const end = "// END DIRECT INFRASTRUCTURE ROLE\n";
-    const helper = begin + source.split(begin)[1].split(end)[0] + end;
-    const hook = "  if (await applyDirectInfrastructureRole(event, api, continuing)) return;\n";
-    assert.ok(liveCandidate.startsWith(helper));
-    assert.equal(liveCandidate.slice(helper.length).replace(hook, ""), liveBefore);
+    const helper = code => {
+      assert.equal(code.split(begin).length, 2);
+      assert.equal(code.split(end).length, 2);
+      return begin + code.split(begin)[1].split(end)[0] + end;
+    };
+    assert.equal(liveCandidate, liveBefore.replace(helper(liveBefore), helper(source)));
   });
 
   test("direct live patch leaves Cloudflare, Account, Portal MFA and PasoFi decisions unchanged", async () => {

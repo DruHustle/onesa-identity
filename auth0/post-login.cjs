@@ -34,8 +34,10 @@ async function applyDirectInfrastructureRole(event, api, continuing) {
         settings.POLICY_URL !== origin.origin + "/internal/decision" ||
         typeof settings.POLICY_KEY !== "string" || !settings.POLICY_KEY ||
         continuing || event.transaction?.protocol !== "oidc-basic-profile" ||
-        event.connection?.strategy !== "auth0" || event.user?.email_verified !== true ||
-        typeof event.user?.user_id !== "string" || !event.user.user_id || event.user.user_id.length > 512 ||
+        event.connection?.strategy !== "auth0" || event.connection?.name !== "Username-Password-Authentication" ||
+        event.user?.email_verified !== true || typeof event.user?.email !== "string" || event.user.email.length > 254 ||
+        !/^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+\.[^\s@\x00-\x1f\x7f]+$/.test(event.user.email) ||
+        typeof event.user?.user_id !== "string" || !/^auth0\|[A-Za-z0-9_-]{1,128}$/.test(event.user.user_id) ||
         (event.resource_server?.identifier && event.resource_server.identifier !== userinfo) ||
         Object.hasOwn(event.request?.query || {}, "audience") ||
         Object.hasOwn(event.request?.body || {}, "audience") ||
@@ -48,7 +50,7 @@ async function applyDirectInfrastructureRole(event, api, continuing) {
       headers: { authorization: "Bearer " + settings.POLICY_KEY, "content-type": "application/json" },
       // No enrollment or browser-supplied audience. Identity resolves the live
       // grant for this exact provider subject, registered client and resource.
-      body: JSON.stringify({ subject: event.user.user_id, audience, client }),
+      body: JSON.stringify({ subject: event.user.user_id, audience, client, authenticationIntent: "infrastructure-admin" }),
     });
     if (!response.ok) {
       deny();
@@ -56,12 +58,13 @@ async function applyDirectInfrastructureRole(event, api, continuing) {
     }
     const decision = await response.json();
     if (decision?.selfservice === true || typeof decision?.user_id !== "string" || !decision.user_id ||
-        decision.product !== "portal" || !Array.isArray(decision.roles) || decision.roles.length !== 1 ||
+        decision.product !== "portal" || decision.infrastructure_grant !== "assigned" || !Array.isArray(decision.roles) || decision.roles.length !== 1 ||
         !["administrator", "owner"].includes(decision.roles[0])) {
       deny();
       return true;
     }
     api.idToken.setCustomClaim("https://onesa.eu/claims/infrastructure_role", decision.roles[0]);
+    api.idToken.setCustomClaim("https://onesa.eu/claims/infrastructure_grant", "assigned");
   } catch {
     deny();
   }

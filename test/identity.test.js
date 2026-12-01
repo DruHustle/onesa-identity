@@ -284,6 +284,48 @@ async function fixture(t, overrides = {}) {
   return { store, call, login, admin, setRedeem: (next) => { redeem = next ?? defaultRedeem; } };
 }
 
+test("infrastructure SSO rechecks an active assigned Portal administrator grant for the linked database account", async t => {
+  const audience = "https://portal-api.example.test";
+  const client = "direct-intranet";
+  const resource = { product: "portal", clients: [client], platformAdmin: true };
+  const { store, call } = await fixture(t, {resources: new Map([[audience, resource]])});
+  const subject = "auth0|linked-admin";
+  const admin = store.register(env.issuer, subject, "admin@example.test", "", undefined, null, undefined, true);
+  const review = (sub = subject, extra = {}) => call("/internal/decision", "POST",
+    JSON.stringify({subject: sub, audience, client, authenticationIntent: "infrastructure-admin", ...extra}),
+    {authorization: "Bearer " + env.policyKey, "content-type": "application/json"});
+  const grant = (product, role, status = "active") => store.run(
+    "INSERT OR REPLACE INTO grants(id,product,role,status) VALUES(?,?,?,?)", admin.id, product, role, status);
+  const assertRole = async role => {
+    const response = await review();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {user_id: admin.id, product: "portal", roles: [role], infrastructure_grant: "assigned"});
+  };
+  store.run("UPDATE accounts SET status='active' WHERE id=?", admin.id);
+  // A verified account and shared registration approvals alone do not assign this admin role.
+  store.audit(admin.id, "shared-registration", admin.id, {tier: "admin", status: "active"});
+  assert.equal((await review()).status, 403);
+  grant("portal", "viewer");
+  assert.equal((await review()).status, 403);
+  grant("portal", "owner");
+  await assertRole("owner");
+  assert.equal((await review("auth0|different-account")).status, 403);
+  assert.equal((await review(subject, {client: "other-client"})).status, 403);
+  grant("portal", "owner", "revoked");
+  assert.equal((await review()).status, 403);
+  store.run("INSERT INTO product_administrators(id,product,status) VALUES(?,'portal','active')", admin.id);
+  await assertRole("administrator");
+  store.run("UPDATE product_administrators SET status='revoked' WHERE id=?", admin.id);
+  grant("platform", "administrator");
+  await assertRole("administrator");
+  resource.platformAdmin = false;
+  assert.equal((await review()).status, 403);
+  grant("portal", "administrator");
+  await assertRole("administrator");
+  store.run("UPDATE accounts SET status='suspended' WHERE id=?", admin.id);
+  assert.equal((await review()).status, 403);
+});
+
 test("shared clients enroll from an exact verified product callback and check grants on every refresh", async (t) => {
   const pasoFi = "https://pasofi-api.example.test";
   const farmer = "https://farmer-api.example.test";
