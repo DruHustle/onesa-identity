@@ -165,7 +165,8 @@ export function openStore(path, { existingOnly = false } = {}) {
       attempts INTEGER NOT NULL DEFAULT 0, verified_at INTEGER,
       receipt_hash TEXT UNIQUE,
       continuation TEXT NOT NULL DEFAULT 'receipt' CHECK(continuation IN ('receipt','state')),
-      enrollment TEXT
+      enrollment TEXT,
+      product TEXT, purpose TEXT, nonce TEXT
     );
     CREATE INDEX IF NOT EXISTS pasofi_authenticator_flow_expiry ON pasofi_authenticator_flows(expires);
     CREATE TABLE IF NOT EXISTS recovery_limit(id TEXT PRIMARY KEY REFERENCES accounts, next INTEGER NOT NULL);
@@ -191,6 +192,8 @@ export function openStore(path, { existingOnly = false } = {}) {
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN continuation TEXT NOT NULL DEFAULT 'receipt' CHECK(continuation IN ('receipt','state'))");
     if (!columns.has("enrollment"))
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN enrollment TEXT");
+    for (const column of ["product", "purpose", "nonce"])
+      if (!columns.has(column)) db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN " + column + " TEXT");
   });
 
   // Upgrade existing audit tables atomically. A partially present chain is

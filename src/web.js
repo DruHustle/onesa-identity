@@ -25,6 +25,7 @@ const enrollmentCallback = (resource, client, redirectUri) =>
   typeof redirectUri === "string" &&
   resource?.enrollmentCallbacks?.some(callback =>
     callback.redirectUri === redirectUri && (client === undefined || callback.client === client));
+const farmerMfaPurpose = "farmer-sensitive-mfa";
 const cookie = (name, value, seconds) =>
   "__Host-onesa-" +
   name +
@@ -383,6 +384,46 @@ export function createApp(store, env, client = authClient(env)) {
   const sessionLookup = `SELECT s.*,a.email,a.status AS state FROM sessions s JOIN accounts a USING(id)
     WHERE hash=? AND expires>? AND a.status IN ('active','pending')`;
   const returns = env.registrationReturns ?? new Map();
+  // Resolve current grants without enrollment or any other registration write.
+  // The same precedence governs issuance and a Farmer factor's start/finish.
+  function currentProductDecision(actor, resource) {
+    if (actor?.status !== "active") return null;
+    let product = resource.product;
+    if (resource.platformAdmin === true && store.activeGrant(actor.id, platformGrant)?.role === "administrator")
+      return { user_id: actor.id, product, roles: ["administrator"], platform_administrator: true, require_mfa: true };
+    // An explicit canonical decision, including removal, supersedes legacy membership.
+    if (product === "internal-documents" &&
+        !store.one("SELECT 1 FROM grants WHERE id=? AND product=?", actor.id, product)) {
+      product = "engineering-documents";
+    }
+    const explicit = store.one("SELECT role,status FROM grants WHERE id=? AND product=?", actor.id, product);
+    const managedAdministrator = store.activeProductAdministrator(actor.id, product);
+    const assignedRole = explicit
+      ? (explicit.status === "active" && explicit.role)
+      : sharedRole(product, registrations(store.db, actor.id),
+        ["admin", "administrator"].includes(resource.sharedAdminRole));
+    const approvedStaff = product === "pasofi" && store.staffRequest(actor.id) === "active";
+    const role = managedAdministrator || assignedRole === "administrator" ? "administrator"
+      : approvedStaff && (!explicit || explicit.status === "active") && (!assignedRole || assignedRole === "customer")
+        ? "agent" : assignedRole;
+    if (!role || !products[product]?.includes(role) ||
+        (!managedAdministrator && role === "administrator" && configurableAdminRoles.has(product) &&
+          !["admin", "administrator"].includes(resource.sharedAdminRole))) return null;
+    return {
+      user_id: actor.id,
+      product,
+      roles: approvedStaff && role === "agent" && assignedRole === "customer" ? ["customer", role] : [role],
+      ...(product === "portal" && role === "administrator" &&
+        (!explicit || managedAdministrator && productAdministratorRequests(store.db, actor.id).get("portal") === "active")
+        ? { portal_staff_registration: true } : {}),
+      // Every privileged role requires recent MFA, including explicit grants.
+      // An explicit product grant must never downgrade the authentication
+      // requirements of the identical role inherited through registration.
+      ...(["administrator", "owner"].includes(role) ||
+        (product === "pasofi" && ["agent", "support"].includes(role))
+        ? { require_mfa: true } : {}),
+    };
+  }
   function browserResumes(req) {
     return store.all("SELECT state,destination FROM registration_resumes WHERE hash=? AND expires>? ORDER BY expires DESC",
       digest(readCookie(req, "registration")), Date.now());
@@ -500,20 +541,28 @@ export function createApp(store, env, client = authClient(env)) {
     if (["/internal/pasofi-authenticator/start", "/internal/pasofi-authenticator/finish"].includes(p) && method === "POST") {
       if (!authenticator || !compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
-      const { subject, clientId, audience, receipt, state, continuation, allowEnrollment } = await req.json();
+      const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce } = await req.json();
       const resource = env.resources.get(audience);
       const actor = typeof subject === "string" && subject.length <= 512 && store.lookup(env.issuer, subject);
-      if (!actor || actor.status !== "active" || !resource?.clients.includes(clientId) ||
+      if (!actor || actor.status !== "active" || !resource?.clients.includes(clientId))
+        return new Response(null, { status: 403 });
+      const farmerFactor = purpose === farmerMfaPurpose;
+      if (farmerFactor) {
+        if (resource.product !== "farmer" || typeof nonce !== "string" || !/^[A-Za-z0-9_-]{32,128}$/.test(nonce) ||
+            currentProductDecision(actor, resource)?.product !== "farmer" || receipt !== undefined ||
+            p.endsWith("/start") && continuation !== "state") return new Response(null, { status: 403 });
+      } else if (purpose !== undefined || nonce !== undefined ||
           (resource.product !== "pasofi" &&
             !(resource.platformAdmin === true && store.activeGrant(actor.id, platformGrant)?.role === "administrator")))
         return new Response(null, { status: 403 });
+      const context = { product: resource.product, purpose, nonce };
       const now = Date.now();
       if (p.endsWith("/start"))
-        return Response.json({ ticket: authenticator.startPasoFi(actor.id, clientId, audience, now, continuation, allowEnrollment) });
+        return Response.json({ ticket: authenticator.startPasoFi(actor.id, clientId, audience, now, continuation, allowEnrollment, context) });
       if ((receipt !== undefined && (typeof receipt !== "string" || !/^[\w-]{43}$/.test(receipt))) ||
           typeof state !== "string" || !/^[\w.~\-]{16,1024}$/.test(state))
         return new Response(null, { status: 403 });
-      const proof = authenticator.finishPasoFi(actor.id, clientId, audience, state, receipt, now);
+      const proof = authenticator.finishPasoFi(actor.id, clientId, audience, state, receipt, now, context);
       return proof ? Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) }) : new Response(null, { status: 403 });
     }
     if (p === pasoFiFactorPath && ["GET", "POST"].includes(method)) {
@@ -527,13 +576,15 @@ export function createApp(store, env, client = authClient(env)) {
           const browser = authenticator.bindPasoFi(ticket, state, now);
           if (browser) return redirect(pasoFiFactorPath, [cookie("pasofi-authenticator", browser, 300)]);
         }
-        return page("Staff sign-in expired", '<a href="https://pasofi.mobile.onesa.eu/#staff">Return to PasoFi Staff</a>', 400);
+        return page("Sign-in expired", "<p>Return to the app where you started and sign in again.</p>", 400);
       }
       const browser = readCookie(req, "pasofi-authenticator");
       const flow = authenticator.showPasoFi(browser, now);
-      if (!flow) return page("Staff sign-in expired", '<a href="https://pasofi.mobile.onesa.eu/#staff">Return to PasoFi Staff</a>', 400);
-      const isPasoFi = env.resources.get(flow.audience)?.product === "pasofi";
-      const productName = isPasoFi ? "PasoFi" : "your app";
+      if (!flow) return page("Sign-in expired", "<p>Return to the app where you started and sign in again.</p>", 400);
+      const product = flow.product ?? env.resources.get(flow.audience)?.product;
+      const isPasoFi = product === "pasofi";
+      const isFarmer = product === "farmer" && flow.purpose === farmerMfaPurpose;
+      const productName = isPasoFi ? "PasoFi" : isFarmer ? "Smart Farmer" : "your app";
       if (!flow.enrolled && !flow.setupKey) {
         if (!isPasoFi) return page("Start a fresh sign-in",
           "<p>Return to the app where you started and sign in again to set up your authenticator.</p>", 403);
@@ -573,11 +624,12 @@ export function createApp(store, env, client = authClient(env)) {
           return response;
         }
         if (outcome.status === "limited") return page("Wait before trying again",
-          '<p>Too many codes were entered. Start a fresh staff sign-in after ten minutes.</p>', 429);
+          '<p>Too many codes were entered. Start a fresh sign-in after ten minutes.</p>', 429);
         feedback = '<p role="alert">That code could not be verified. Check the current code in your authenticator app.</p>';
       }
-      return page(flow.setupKey ? (isPasoFi ? "Set up your PasoFi authenticator" : "Set up your authenticator")
-        : (isPasoFi ? "Verify PasoFi staff sign-in" : "Verify administrator sign-in"),
+      return page(flow.setupKey ? (isPasoFi ? "Set up your PasoFi authenticator"
+        : isFarmer ? "Set up your authenticator for Smart Farmer" : "Set up your authenticator")
+        : (isPasoFi ? "Verify PasoFi staff sign-in" : isFarmer ? "Verify your Smart Farmer action" : "Verify administrator sign-in"),
         '<p>Verifying <strong><!--email_off-->' + esc(flow.email) + '<!--/email_off--></strong></p>' +
         authenticatorSetup(flow.email, flow.setupKey) + feedback + '<div class="authenticator-verification">' +
         post(pasoFiFactorPath, flow.csrf,
@@ -594,7 +646,7 @@ export function createApp(store, env, client = authClient(env)) {
     if (p === "/internal/decision" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
-      const { subject, audience, client: clientId, enrollment } = await req.json();
+      const { subject, audience, client: clientId, enrollment, authenticationIntent } = await req.json();
       if (typeof subject !== "string" || subject.length > 512 || !subject)
         return new Response(null, { status: 403 });
       let actor = store.lookup(env.issuer, subject);
@@ -614,7 +666,8 @@ export function createApp(store, env, client = authClient(env)) {
       if (platformAdministrator) return Response.json({
         user_id: actor.id, product, roles: ["administrator"], platform_administrator: true, require_mfa: true,
       });
-      if (enrollment?.verified === true && enrollment.protocol === "oidc-basic-profile" &&
+      const farmerStepUp = product === "farmer" && authenticationIntent === farmerMfaPurpose;
+      if (!farmerStepUp && enrollment?.verified === true && enrollment.protocol === "oidc-basic-profile" &&
           enrollmentCallback(resource, clientId, enrollment.redirectUri) &&
           (!actor || !store.one("SELECT 1 FROM grants WHERE id=? AND product=?", actor.id, product))) {
         try {
@@ -625,40 +678,8 @@ export function createApp(store, env, client = authClient(env)) {
           throw error;
         }
       }
-      if (actor?.status !== "active") return new Response(null, { status: 403 });
-      // An explicit canonical decision, including removal, supersedes legacy membership.
-      if (product === "internal-documents" &&
-          !store.one("SELECT 1 FROM grants WHERE id=? AND product=?", actor.id, product)) {
-        product = "engineering-documents";
-      }
-      const explicit = store.one("SELECT role,status FROM grants WHERE id=? AND product=?", actor.id, product);
-      const managedAdministrator = store.activeProductAdministrator(actor.id, product);
-      const assignedRole = explicit
-        ? (explicit.status === "active" && explicit.role)
-        : sharedRole(product, registrations(store.db, actor.id),
-          ["admin", "administrator"].includes(resource.sharedAdminRole));
-      const approvedStaff = product === "pasofi" && store.staffRequest(actor.id) === "active";
-      const role = managedAdministrator || assignedRole === "administrator" ? "administrator"
-        : approvedStaff && (!explicit || explicit.status === "active") && (!assignedRole || assignedRole === "customer")
-          ? "agent" : assignedRole;
-      if (!role || !products[product]?.includes(role) ||
-          (!managedAdministrator && role === "administrator" && configurableAdminRoles.has(product) &&
-            !["admin", "administrator"].includes(resource.sharedAdminRole)))
-        return new Response(null, { status: 403 });
-      return Response.json({
-        user_id: actor.id,
-        product,
-        roles: approvedStaff && role === "agent" && assignedRole === "customer" ? ["customer", role] : [role],
-        ...(product === "portal" && role === "administrator" &&
-          (!explicit || managedAdministrator && productAdministratorRequests(store.db, actor.id).get("portal") === "active")
-          ? { portal_staff_registration: true } : {}),
-        // Every privileged role requires recent MFA, including explicit grants.
-        // An explicit product grant must never downgrade the authentication
-        // requirements of the identical role inherited through registration.
-        ...(["administrator", "owner"].includes(role) ||
-          (product === "pasofi" && ["agent", "support"].includes(role))
-          ? { require_mfa: true } : {}),
-      });
+      const decision = currentProductDecision(actor, resource);
+      return decision ? Response.json(decision) : new Response(null, { status: 403 });
     }
     if (p === "/account/registration/resume" && method === "GET") {
       const resumes = browserResumes(req);
