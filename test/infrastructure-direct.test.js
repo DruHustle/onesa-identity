@@ -108,6 +108,16 @@ for (const [label, code] of variants) {
     }
   });
 
+  test(label + ": verified external email is accepted only with an assigned Onesa administrator grant", async () => {
+    const event = eventFixture();
+    event.user.email = "synthetic-approved@yahoo.com";
+    assert.equal((await execute(code, event)).idClaims[ns + "infrastructure_grant"], "assigned");
+    for (const email of ["synthetic-customer@yahoo.com", "synthetic-customer@onesa.eu"]) {
+      event.user.email = email;
+      assertDenied(await execute(code, event, {decision: {...allowed, roles: ["viewer"]}}), 1);
+    }
+  });
+
   test(label + ": only the configured native UserInfo profile resource or an absent resource is accepted", async () => {
     for (const identifier of [undefined, userinfo]) {
       const event = eventFixture();

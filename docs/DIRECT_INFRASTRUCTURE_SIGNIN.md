@@ -53,6 +53,9 @@ existing approved administrator and a verified unprivileged user, then deploy
 the Worker that requires the signed assigned-grant claim. Rotating the Worker's
 session key invalidates all dashboard sessions immediately when required.
 
+Verified email may use any domain, including external providers. The approved
+Onesa subject and its grant determine eligibility.
+
 ## Action settings
 
 Add these settings to the existing Onesa Identity Policy Action. They are
@@ -160,7 +163,7 @@ Run:
 
 For compatible live-source qualification, set both
 INFRASTRUCTURE_DIRECT_LIVE_POLICY_BEFORE and
-INFRASTRUCTURE_DIRECT_LIVE_POLICY_CANDIDATE to the captured v16 and proposed
-direct candidate paths. The same matrix then checks both repository and live
+INFRASTRUCTURE_DIRECT_LIVE_POLICY_CANDIDATE to the currently deployed Action
+and the proposed direct-helper replacement. The same matrix then checks both repository and live
 source, exact preservation outside the patch, and unchanged Account, Portal,
 Cloudflare and PasoFi decisions.
