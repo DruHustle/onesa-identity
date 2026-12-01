@@ -97,7 +97,6 @@ async function verifyRegistration(t, { product, platform, entry, role, productRe
     const provider = new URL(response.headers.get("location"));
     assert.equal(provider.origin, new URL(issuer).origin);
     assert.equal(provider.searchParams.get("code_challenge_method"), "S256");
-    assert.equal(provider.searchParams.get("prompt"), "login");
     return provider.searchParams;
   }
   async function finishProvider(query) {
@@ -105,9 +104,9 @@ async function verifyRegistration(t, { product, platform, entry, role, productRe
       secrets: actionSecrets, client: { client_id: query.get("client_id") },
       user: { user_id: account.subject, email_verified: account.verified },
       connection: { strategy: "auth0" },
-      authentication: { methods: [{ name: "pwd", timestamp: new Date().toISOString() }] },
+      authentication: { methods: query.has("prompt") ? [{ name: "pwd", timestamp: new Date().toISOString() }] : [] },
       request: { query: Object.fromEntries(query) },
-      transaction: { protocol: "oidc-basic-profile", prompt: [query.get("prompt")] },
+      transaction: { protocol: "oidc-basic-profile", prompt: query.getAll("prompt") },
     };
     if (query.get("screen_hint") === "signup")
       await preRegistration.onExecutePreUserRegistration(event, { access: { deny: assert.fail } });
@@ -146,6 +145,7 @@ async function verifyRegistration(t, { product, platform, entry, role, productRe
     assert.deepEqual(directRetry.headers.getSetCookie(), []);
   }
   const signup = await enterProvider("/register?" + query);
+  assert.equal(signup.get("prompt"), "login");
   assert.equal(signup.get("screen_hint"), "signup");
   assert.equal(signup.has("entry"), false);
   const verification = await finishProvider(signup);
@@ -155,6 +155,8 @@ async function verifyRegistration(t, { product, platform, entry, role, productRe
   assert.equal(cookies.has("__Host-onesa-session"), false);
 
   const retry = await enterProvider(link(await verification.text(), "Resend verification email"));
+  assert.equal(retry.get("prompt"), "login");
+  assert.equal(retry.get("max_age"), "0");
   assert.equal(retry.get("onesa_email_verification"), "resend");
   const queued = await finishProvider(retry);
   assert.equal(queued.status, 403);
@@ -172,6 +174,8 @@ async function verifyRegistration(t, { product, platform, entry, role, productRe
   assert.equal(resumed.status, 303);
   assert.equal(new URL(resumed.headers.get("location"), origin).searchParams.get("entry"), entry ?? null);
   const continued = await enterProvider(resumed.headers.get("location"));
+  assert.equal(continued.has("prompt"), false, "let the provider reuse an eligible SSO session");
+  assert.equal(continued.has("max_age"), false);
   assert.equal(continued.has("onesa_email_verification"), false);
   const signedIn = await finishProvider(continued);
   assert.equal(signedIn.status, 303);
