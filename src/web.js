@@ -661,6 +661,18 @@ export function createApp(store, env, client = authClient(env)) {
       if (!resource || !resource.clients.includes(clientId))
         return new Response(null, { status: 403 });
       let product = resource.product;
+      if (authenticationIntent === "infrastructure-admin") {
+        if (actor?.status !== "active" || product !== "portal" || !/^auth0\|[A-Za-z0-9_-]{1,128}$/.test(subject))
+          return new Response(null, { status: 403 });
+        // The dashboard accepts an active assigned grant, independently of shared registration tiers.
+        const directRole = store.activeGrant(actor.id, product)?.role;
+        const assignedAdmin = store.activeProductAdministrator(actor.id, product) ||
+          (resource.platformAdmin === true && store.activeGrant(actor.id, platformGrant)?.role === "administrator");
+        const role = assignedAdmin ? "administrator" : directRole;
+        return ["administrator", "owner"].includes(role)
+          ? Response.json({ user_id: actor.id, product, roles: [role], infrastructure_grant: "assigned" })
+          : new Response(null, { status: 403 });
+      }
       const platformAdministrator = resource.platformAdmin === true &&
         store.activeGrant(actor?.id ?? "", platformGrant)?.role === "administrator";
       if (platformAdministrator) return Response.json({

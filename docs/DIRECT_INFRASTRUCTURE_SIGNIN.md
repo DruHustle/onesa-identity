@@ -22,11 +22,12 @@ Access cookie as authorization.
 | Callback | https://it-infrastructure.onesa.eu/auth/callback |
 | Flow | Authorization Code with S256 PKCE, state and nonce |
 | Requested scopes | openid profile email |
-| Login connection | Existing Auth0 database email/password connection |
+| Login connection | Username-Password-Authentication in the Onesa Auth0 tenant |
 | API audience | None requested by the browser |
 | Authorization lookup | Existing Portal resource at https://api.portal.onesa.eu |
 | Required ID-token claim | https://onesa.eu/claims/infrastructure_role |
 | Accepted claim values | administrator or owner |
+| Required assigned grant | https://onesa.eu/claims/infrastructure_grant = assigned |
 
 The claim is an authorization assertion for this application callback only. It
 does not assert MFA and is not a product API permission. Neither an MFA time
@@ -37,6 +38,20 @@ The Action does not force a fresh password on every visit. A valid existing
 Onesa database session may be reused, and an expired session returns to the
 ordinary Onesa login page. Social connections, unverified email, continuation
 events, refresh grants and noninteractive grants cannot use this direct branch.
+
+The direct branch asks the existing Identity decision endpoint to check the
+active linked subject for an explicit Portal administrator or owner grant, a
+managed Portal administrator assignment, or a platform administrator grant
+where the Portal resource enables platform administration. A customer
+registration or a shared registration tier alone does not grant infrastructure
+access. The Worker accepts the resulting grant for up to five minutes after
+token issuance. Grant removal takes effect by the next code exchange within
+that bound.
+
+Deploy the decision endpoint first. Qualify the bound direct Action with an
+existing approved administrator and a verified unprivileged user, then deploy
+the Worker that requires the signed assigned-grant claim. Rotating the Worker's
+session key invalidates all dashboard sessions immediately when required.
 
 ## Action settings
 
