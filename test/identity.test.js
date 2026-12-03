@@ -168,7 +168,7 @@ test("resource registry rejects missing, non-HTTPS and ambiguous audiences", () 
   );
 });
 
-test("Oracle staging requires a separate issuer, Account host, data store and dashboard return", () => {
+test("Oracle staging requires a separate issuer, Account host, data store and product returns", () => {
   const issuer = "https://auth-staging.onesa.test/";
   const account = "https://account-staging.onesa.test";
   const dashboard = "https://infra-staging.onesa.test/access-requested";
@@ -189,6 +189,20 @@ test("Oracle staging requires a separate issuer, Account host, data store and da
   assert.equal(result.origin, account);
   assert.equal(result.requireExistingStore, true);
   assert.equal(result.registrationReturns.get("portal/web/admin/infrastructure"), dashboard);
+
+  const docs = "https://docs-staging.onesa.test/registration/return";
+  const docsRegistry = destination => JSON.stringify({"internal-documents": {web: destination}});
+  const docsOnly = configuration({
+    ...stage,
+    RESOURCE_CLIENTS_JSON: '{"https://docs-api-staging.onesa.test":{"product":"internal-documents","clients":["stage-docs"]}}',
+    REGISTRATION_RETURNS_JSON: docsRegistry(docs),
+  });
+  assert.equal(docsOnly.registrationReturns.get("internal-documents/web/user"), docs);
+  assert.equal(docsOnly.registrationReturns.get("internal-documents/web/admin"), docs);
+  assert.equal(docsOnly.registrationReturns.has("portal/web/admin/infrastructure"), false);
+  assert.throws(() => configuration({
+    ...stage, REGISTRATION_RETURNS_JSON: docsRegistry("https://docs.internal.onesa.eu/registration/return"),
+  }), /nonproduction HTTPS hosts/);
 
   const hotspotRegistry = destination => JSON.stringify({
     portal: { web: { infrastructure: dashboard } },
@@ -211,7 +225,10 @@ test("Oracle staging requires a separate issuer, Account host, data store and da
     assert.throws(() => configuration({...stage, ...invalid}), /separate nonproduction issuer and Account/);
   }
   assert.throws(() => configuration({...stage, IDENTITY_STORE_MODE: "create"}), /commissioned store/);
-  for (const returnValue of [undefined, registry(account + "/access-requested"), registry(issuer + "access-requested")]) {
+  for (const returnValue of [undefined, "{}", '{"internal-documents":{"web":{}}}']) {
+    assert.throws(() => configuration({...stage, REGISTRATION_RETURNS_JSON: returnValue}), /explicit product registration returns/);
+  }
+  for (const returnValue of [registry(account + "/access-requested"), registry(issuer + "access-requested")]) {
     assert.throws(() => configuration({...stage, REGISTRATION_RETURNS_JSON: returnValue}), /separate Infrastructure registration landing/);
   }
   for (const target of ["https://portal.onesa.eu/account/registered", "https://it-infrastructure.onesa.eu.:8443/access-requested"]) {
