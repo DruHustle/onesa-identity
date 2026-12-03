@@ -25,8 +25,9 @@ function stagingRegistrationReturns(issuer, account, override) {
     throw Error("Staging requires separate nonproduction issuer and Account hosts");
 
   const returns = registrationReturns(account.origin, override);
+  if (!returns.size) throw Error("Staging requires explicit product registration returns");
   const landing = returns.get(returnKey("portal", "web", "admin", infrastructureEntry));
-  if (!landing || [hostname(issuer), hostname(account)].includes(hostname(new URL(landing))))
+  if (landing && [hostname(issuer), hostname(account)].includes(hostname(new URL(landing))))
     throw Error("Staging requires a separate Infrastructure registration landing");
   for (const target of returns.values()) {
     const url = new URL(target);

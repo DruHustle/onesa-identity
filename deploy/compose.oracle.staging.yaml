@@ -20,7 +20,7 @@ services:
       AUTH0_DATABASE_CONNECTION: "${IDENTITY_STAGE_DATABASE_CONNECTION:?Set the staged Auth0 database connection}"
       AUTH0_LOGOUT_ENABLED: "${IDENTITY_STAGE_LOGOUT_ENABLED:-false}"
       RESOURCE_CLIENTS_JSON: "${IDENTITY_STAGE_RESOURCE_CLIENTS_JSON:?Set only staged product audiences and clients}"
-      REGISTRATION_RETURNS_JSON: "${IDENTITY_STAGE_REGISTRATION_RETURNS_JSON:?Set the separate staged Infrastructure landing}"
+      REGISTRATION_RETURNS_JSON: "${IDENTITY_STAGE_REGISTRATION_RETURNS_JSON:?Set the reviewed nonproduction product return registry}"
       IDENTITY_DATABASE: /data/identity.sqlite
       IDENTITY_STORE_MODE: existing
       PORT: "8080"
