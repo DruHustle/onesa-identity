@@ -47,3 +47,26 @@ test("preserves unmanaged tenant fields and unrelated localized prompt overrides
   assert.equal(t.prompts.get(path).other.title, "Keep");
   assert.equal(t.prompts.get(path).login.description, "Enter your email and password.");
 });
+
+test("the hosted sign-in template is generated from the product palettes and stays within Auth0 limits", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { loginTemplate, templateFile } = await import("../auth0/branding/template.js");
+  const current = readFileSync(templateFile, "utf8");
+  assert.equal(current, loginTemplate(), "run node auth0/branding/template.js --write");
+  assert.ok(Buffer.byteLength(current) < 100 * 1024);
+  assert.equal(current.match(/\{%- auth0:head -%\}/g).length, 1);
+  assert.equal(current.match(/\{%- auth0:widget -%\}/g).length, 1);
+  // Request-supplied product names only select among fixed looks; they are never printed.
+  assert.doesNotMatch(current, /\{\{[^}]*transaction/);
+  assert.match(current, /\{%- case transaction\.params\.ext-onesa-product -%\}/);
+  assert.match(current, /--primary-color:#0070F2/);
+});
+
+test("the hosted sign-in template refuses unknown products and unsafe text", async () => {
+  const { loginTemplate } = await import("../auth0/branding/template.js");
+  const id = "A".repeat(32);
+  assert.throws(() => loginTemplate({ clients: { [id]: { product: "unknown" } } }), /Unknown product/);
+  assert.throws(() => loginTemplate({ clients: { short: { product: "pasofi" } } }), /Invalid client ID/);
+  assert.throws(() => loginTemplate({ clients: { [id]: { product: "pasofi", name: '"}}{%' } } }), /Unsafe header text/);
+  assert.match(loginTemplate({ clients: { [id]: { product: "farmer" } } }), new RegExp('when "' + id + '" -%\\}\\{%- assign onesa_app = "farmer"'));
+});

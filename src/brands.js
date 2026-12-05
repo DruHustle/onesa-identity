@@ -94,3 +94,5 @@ export function currentBrand() {
   return product ? { product, ...brands.get(product) } : { product: null, ...onesa };
 }
 export const brandedProducts = () => Array.from(brands.keys());
+/** The palette a product wears, or null for products that keep the Onesa look. */
+export const productBrand = (product) => brands.get(product) ?? null;

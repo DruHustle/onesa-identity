@@ -799,6 +799,10 @@ export function createApp(store, env, client = authClient(env)) {
         code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
         code_challenge_method: "S256",
       };
+      // The hosted sign-in page (auth0/branding/universal-login.liquid) wears
+      // the product's look when Account starts the flow on its behalf.
+      const look = currentBrand().product;
+      if (look) params["ext-onesa-product"] = look;
       if (p === "/register") {
         params.screen_hint = "signup";
         params.prompt = "login";
