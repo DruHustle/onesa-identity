@@ -4,6 +4,7 @@ import { infrastructureEntry, isRegistrationEntry, pasofiHotspotEntry, returnKey
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { accountAuthenticator } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
+import { currentBrand, useBrand, withBrandScope } from "./brands.js";
 import {
   secret, digest, Rejected, products, accountProducts, registrations,
   productAdministratorRequests, sharedRole, configurableAdminRoles, platformGrant,
@@ -38,91 +39,104 @@ const readCookie = (req, key) =>
     .split(/;\s*/)
     .find((c) => c.startsWith("__Host-onesa-" + key + "="))
     ?.split("=")[1] ?? "";
-const page = (title, body, status = 200, wide = false, administration = false, resume = null) =>
+const brandVariables = brand => Object.entries({
+  font: brand.font, bg: brand.bg, surface: brand.surface, ink: brand.ink, heading: brand.heading, muted: brand.muted,
+  line: brand.line, field: brand.field, soft: brand.soft, tint: brand.tint, accent: brand.accent,
+  "accent-hover": brand.accentHover, "on-accent": brand.onAccent, link: brand.link, focus: brand.focus,
+  "header-bg": brand.headerBg, "header-ink": brand.headerInk, "header-line": brand.headerLine, top: brand.top, radius: brand.radius,
+}).map(([name, value]) => "--" + name + ": " + value + ";").join(" ");
+const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.5a5.5 5.5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg>';
+const brandMark = brand => brand.mark === "onesa"
+  ? '<img src="https://onesa.eu/brand/icons/v1/onesa-company-180.png" alt="" width="32" height="32">'
+  : '<span class="brand-mark" aria-hidden="true">' + (brand.mark === "wifi" ? wifiMark : esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
+const page = (title, body, status = 200, wide = false, administration = false, resume = null, brand = currentBrand()) =>
   new Response(`<!doctype html><html lang="en"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     ${resume ? '<meta http-equiv="refresh" content="0;url=' + esc(resume) + '">' : ""}
     <title>${esc(title)}</title>
     <style>
+      :root { ${brandVariables(brand)} }
       * { box-sizing: border-box; }
-      body { margin: 0; padding: 24px clamp(16px, 5vw, 64px) 48px; background: #F5F8F7; color: #172B4D; font: 1rem/1.55 Arial, Helvetica, sans-serif; }
-      header { max-width: 68rem; margin: 0 auto 28px; padding: 8px 0 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #D9E6E1; }
-      header > a { display: flex; align-items: center; gap: 11px; color: #102B29; font-weight: 700; letter-spacing: -.02em; text-decoration: none; }
+      body { margin: 0; padding: 24px clamp(16px, 5vw, 64px) 48px; background: var(--bg); color: var(--ink); font: 1rem/1.55 var(--font); }
+      header { max-width: 68rem; margin: 0 auto 28px; padding: 8px 0 18px; color: var(--header-ink); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--header-line); }
+      header > a { display: flex; align-items: center; gap: 11px; color: var(--header-ink); font-weight: 700; letter-spacing: -.02em; text-decoration: none; }
       header img { width: 36px; height: 36px; }
-      main { margin: auto; max-width: 38rem; padding: clamp(22px, 5vw, 36px); background: #FFFFFF; border: 1px solid #D9E6E1; border-top: 4px solid #00B894; border-radius: 18px; box-shadow: 0 16px 48px rgba(16, 43, 41, .08); overflow-wrap: anywhere; }
+      main { margin: auto; max-width: 38rem; padding: clamp(22px, 5vw, 36px); background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--top); border-radius: 18px; box-shadow: 0 16px 48px rgba(16, 43, 41, .08); overflow-wrap: anywhere; }
       main.wide { max-width: 68rem; }
-      h1 { margin: 0 0 16px; color: #102B29; font-size: clamp(1.75rem, 5vw, 2.25rem); line-height: 1.12; letter-spacing: -.045em; }
+      h1 { margin: 0 0 16px; color: var(--heading); font-size: clamp(1.75rem, 5vw, 2.25rem); line-height: 1.12; letter-spacing: -.045em; }
       h2 { margin: 1.5rem 0 .5rem; font-size: 1.25rem; }
       p { margin: 0 0 1rem; }
-      .muted { color: #526B69; }
-      article { margin: 1rem 0; padding: 1rem; border: 1px solid #D9E6E1; border-radius: 10px; background: #FBFDFC; }
+      .muted { color: var(--muted); }
+      article { margin: 1rem 0; padding: 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
       .actions, nav { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; }
-      .account-summary, .account-panel { padding: clamp(16px, 3vw, 24px); border: 1px solid #D9E6E1; border-radius: 14px; }
-      .account-summary { margin-bottom: 16px; background: #F0F8F5; }
+      .account-summary, .account-panel { padding: clamp(16px, 3vw, 24px); border: 1px solid var(--line); border-radius: 14px; }
+      .account-summary { margin-bottom: 16px; background: var(--tint); }
       .account-summary p, .account-panel p:last-child { margin-bottom: 0; }
       .account-summary .muted { margin-top: .55rem; }
       .account-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 16px; }
       .account-side { display: grid; gap: 16px; }
-      .account-panel h2 { margin: 0 0 .6rem; color: #102B29; }
+      .account-panel h2 { margin: 0 0 .6rem; color: var(--heading); }
       .account-panel form label { margin: 0; }
       .account-panel .actions { align-items: end; gap: .5rem; }
-      .account-panel details summary { padding: .45rem 0; cursor: pointer; color: #365753; }
+      .account-panel details summary { padding: .45rem 0; cursor: pointer; color: var(--muted); }
       .account-panel details[open] summary { margin-bottom: .35rem; }
       .status-pill { display: inline-block; border-radius: 999px; padding: .18rem .62rem; background: #E8EDF3; color: #31445D; font-size: .875rem; font-weight: 700; }
       .status-active { background: #DDF1E7; color: #165440; }
       .status-pending { background: #FFF0D3; color: #6B430C; }
       .products { display: grid; gap: .55rem; padding: 0; margin: .75rem 0 1rem; list-style: none; }
-      .products li { display: grid; gap: .35rem; padding: .75rem; border: 1px solid #D9E6E1; border-radius: 10px; }
-      .products li:target { border-color: #0B725E; background: #F0F8F5; }
+      .products li { display: grid; gap: .35rem; padding: .75rem; border: 1px solid var(--line); border-radius: 10px; }
+      .products li:target { border-color: var(--accent); background: var(--tint); }
       .product-states { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
       .intranet-areas { display: grid; gap: .5rem; }
-      .intranet-area { display: grid; gap: .35rem; padding: .55rem 0 0; border-top: 1px solid #D9E6E1; }
+      .intranet-area { display: grid; gap: .35rem; padding: .55rem 0 0; border-top: 1px solid var(--line); }
       .account-footer { margin-top: 16px; }
       .authenticator-setup { margin-bottom: 1.5rem; }
       .authenticator-qr { display: block; max-width: min(100%, 260px); height: auto; margin: 0 0 .5rem; image-rendering: pixelated; }
-      .authenticator-manual summary { width: fit-content; min-height: 44px; padding: .6rem 0; cursor: pointer; color: #087F68; }
+      .authenticator-manual summary { width: fit-content; min-height: 44px; padding: .6rem 0; cursor: pointer; color: var(--link); }
       .authenticator-manual p { margin-bottom: .5rem; }
       .authenticator-verification form { display: grid; gap: .75rem; max-width: 20rem; }
       .authenticator-verification label { margin: 0; gap: .375rem; font-weight: 600; }
       .authenticator-verification input { width: 100%; font-variant-numeric: tabular-nums; }
+      .authenticator-verification button, .authenticator-verification input { min-height: 48px; }
+      .authenticator-verification input { font-size: 1.375rem; letter-spacing: .3em; text-align: center; }
       .authenticator-verification button { width: 100%; justify-content: center; font-weight: 700; }
       .identity-admin { display: grid; gap: 1.5rem; }
-      .identity-admin h2 { margin: 0 0 .65rem; color: #102B29; }
-      .identity-admin h3 { margin: 0 0 .5rem; color: #102B29; font-size: 1rem; }
+      .identity-admin h2 { margin: 0 0 .65rem; color: var(--heading); }
+      .identity-admin h3 { margin: 0 0 .5rem; color: var(--heading); font-size: 1rem; }
       .identity-admin label { min-width: 0; margin: 0; gap: .35rem; font-weight: 600; }
       .identity-admin :is(input, select) { width: 100%; }
       .identity-admin button { font-weight: 600; }
       .admin-toolbar { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
       .admin-form form, .admin-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .65rem; }
-      .admin-panel, .admin-account { border: 1px solid #D9E6E1; border-radius: 12px; background: #FBFDFC; }
+      .admin-panel, .admin-account { border: 1px solid var(--line); border-radius: 12px; background: var(--soft); }
       .identity-admin summary { cursor: pointer; }
-      .admin-panel > summary { padding: .8rem 1rem; font-weight: 700; color: #102B29; }
+      .admin-panel > summary { padding: .8rem 1rem; font-weight: 700; color: var(--heading); }
       .admin-panel-body { padding: 0 1rem 1rem; }
       .admin-panel-body p:last-child { margin-bottom: 0; }
       .admin-list { display: grid; gap: .6rem; margin: 0; padding: 0; list-style: none; }
       .admin-account > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .55rem 1rem; padding: .85rem 1rem; }
       .admin-account > summary::-webkit-details-marker { display: none; }
-      .admin-account > summary::after { content: ""; width: .5rem; height: .5rem; border: solid #526B69; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+      .admin-account > summary::after { content: ""; width: .5rem; height: .5rem; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
       .admin-account[open] > summary::after { transform: rotate(225deg); }
       .admin-account-meta { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: end; }
-      .admin-account-body { padding: 1rem; border-top: 1px solid #D9E6E1; background: white; border-radius: 0 0 12px 12px; }
+      .admin-account-body { padding: 1rem; border-top: 1px solid var(--line); background: var(--surface); border-radius: 0 0 12px 12px; }
       .admin-account-body > * + * { margin-top: 1rem; }
       .admin-account-body > p { margin-bottom: 0; }
       .admin-detail { display: grid; gap: .6rem; }
       .admin-detail > * { margin: 0; }
-      .admin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; padding: .75rem; border: 1px solid #D9E6E1; border-radius: 8px; }
+      .admin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; padding: .75rem; border: 1px solid var(--line); border-radius: 8px; }
       .admin-row p { margin: 0; }
       .admin-identity { display: grid; gap: .2rem; min-width: 0; }
       .admin-actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-      .admin-actions button[value="active"] { background: #0B725E; border-color: #0B725E; color: white; }
-      .admin-actions button[value="active"]:hover { background: #095C4D; border-color: #095C4D; }
+      .admin-actions button[value="active"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+      .admin-actions button[value="active"]:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
       .admin-actions button[value="deleted"] { color: #8F2934; border-color: #CBA6AB; }
       .admin-actions button[value="deleted"]:hover { background: #FFF3F4; }
       .admin-access form { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; }
       .admin-audit { max-height: 30rem; overflow: auto; }
-      .admin-audit details { border-bottom: 1px solid #D9E6E1; }
+      .admin-audit details { border-bottom: 1px solid var(--line); }
       .admin-audit summary { padding: .6rem 0; }
-      .admin-audit time { color: #526B69; font-size: .875rem; }
+      .admin-audit time { color: var(--muted); font-size: .875rem; }
       .admin-audit p { margin: .25rem 0; }
       .admin-audit pre { margin: .5rem 0; white-space: pre-wrap; }
       @media (max-width: 700px) { .admin-toolbar { grid-template-columns: 1fr; } }
@@ -134,17 +148,27 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       }
       @media (max-width: 700px) { .account-grid { grid-template-columns: 1fr; } }
       label { display: inline-grid; max-width: 100%; margin: .3rem; gap: .2rem; }
-      a { color: #087F68; text-underline-offset: 3px; }
-      a:hover { color: #065C4E; }
-      input, select, button, .primary { max-width: 100%; min-height: 44px; padding: .55rem .75rem; font: inherit; border: 1px solid #9AAEAA; border-radius: 10px; background: white; color: #172B4D; }
+      a { color: var(--link); text-underline-offset: 3px; }
+      a:hover { color: var(--accent-hover); }
+      input, select, button, .primary { max-width: 100%; min-height: 44px; padding: .55rem .75rem; font: inherit; border: 1px solid var(--field); border-radius: 10px; background: var(--surface); color: var(--ink); }
+      button, .primary { border-radius: var(--radius); }
       button, .primary { cursor: pointer; }
-      .primary { display: inline-flex; align-items: center; background: #0B725E; border-color: #0B725E; color: white; text-decoration: none; }
-      .primary:hover { background: #095C4D; border-color: #095C4D; }
-      :is(a, button, input, select, summary):focus-visible { outline: 3px solid #00B894; outline-offset: 3px; }
-    </style></head><body>
-    <header><a href="/account"><img src="https://onesa.eu/brand/icons/v1/onesa-company-180.png" alt="" width="32" height="32">Onesa</a>
-    <nav aria-label="Account"><a href="/account">My account</a>${administration ? '<a href="/admin">Administration</a>' : ""}</nav></header>
-    <main${wide ? ' class="wide"' : ""}><h1>${esc(title)}</h1>${body}</main></body></html>`,
+      .primary { display: inline-flex; align-items: center; background: var(--accent); border-color: var(--accent); color: var(--on-accent); text-decoration: none; }
+      .primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+      :is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+    
+      .brand-band { margin: -24px calc(-1 * clamp(16px, 5vw, 64px)) 28px; padding: 14px clamp(16px, 5vw, 64px); background: var(--header-bg); border-bottom: 1px solid var(--header-line); }
+      .brand-band header { margin-bottom: 0; padding: 0; border: 0; }
+      .brand-band nav a { color: var(--header-ink); opacity: .9; }
+      .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 800; }
+      .brand-mark svg { width: 22px; height: 22px; }
+      .brand-name { display: grid; line-height: 1.15; }
+      .brand-name small { font-weight: 500; font-size: .75rem; opacity: .8; letter-spacing: 0; }
+      .brand-via { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--muted); }
+</style></head><body>
+    ${brand.product ? '<div class="brand-band">' : ""}<header><a href="/account">${brandMark(brand)}<span class="brand-name">${esc(brand.name)}${brand.product ? '<small>' + esc(brand.label || "Onesa account") + '</small>' : ""}</span></a>
+    <nav aria-label="Account"><a href="/account">${brand.product ? "Onesa account" : "My account"}</a>${administration ? '<a href="/admin">Administration</a>' : ""}</nav></header>${brand.product ? "</div>" : ""}
+    <main${wide ? ' class="wide"' : ""}><h1>${esc(title)}</h1>${body}${brand.product ? '<p class="brand-via">Secured by your Onesa account.</p>' : ""}</main></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } },
   );
 const failureReference = () => randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
@@ -502,6 +526,8 @@ export function createApp(store, env, client = authClient(env)) {
     const url = new URL(req.url),
       p = url.pathname,
       method = req.method;
+    // Registration and access pages name their product in the address.
+    useBrand(url.searchParams.get("product") === "internal-documents" ? "intranet" : url.searchParams.get("product"));
     if (url.origin !== env.origin) return page("Unknown origin", "", 400);
     if (p === "/health" && method === "GET")
       return Response.json({ status: "ok" });
@@ -582,6 +608,7 @@ export function createApp(store, env, client = authClient(env)) {
       const flow = authenticator.showPasoFi(browser, now);
       if (!flow) return page("Sign-in expired", "<p>Return to the app where you started and sign in again.</p>", 400);
       const product = flow.product ?? env.resources.get(flow.audience)?.product;
+      useBrand(product);
       const isPasoFi = product === "pasofi";
       const isFarmer = product === "farmer" && flow.purpose === farmerMfaPurpose;
       const productName = isPasoFi ? "PasoFi" : isFarmer ? "Smart Farmer" : "your app";
@@ -630,11 +657,12 @@ export function createApp(store, env, client = authClient(env)) {
       return page(flow.setupKey ? (isPasoFi ? "Set up your PasoFi authenticator"
         : isFarmer ? "Set up your authenticator for Smart Farmer" : "Set up your authenticator")
         : (isPasoFi ? "Verify PasoFi staff sign-in" : isFarmer ? "Verify your Smart Farmer action" : "Verify administrator sign-in"),
-        '<p>Verifying <strong><!--email_off-->' + esc(flow.email) + '<!--/email_off--></strong></p>' +
+        (flow.setupKey ? "" : '<p>Open your authenticator app and enter the current 6-digit code for your Onesa account.</p>') +
+        '<p class="muted">Signed in as <strong><!--email_off-->' + esc(flow.email) + '<!--/email_off--></strong></p>' +
         authenticatorSetup(flow.email, flow.setupKey) + feedback + '<div class="authenticator-verification">' +
         post(pasoFiFactorPath, flow.csrf,
-          '<label>Six-digit code<input name="code" required pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>' +
-          '<button class="primary">Verify and continue</button>') + '</div>', feedback ? 400 : 200);
+          '<label>6-digit code<input name="code" required pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>' +
+          '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>', feedback ? 400 : 200);
     }
     if (p === "/internal/signup-entry" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
@@ -721,6 +749,7 @@ export function createApp(store, env, client = authClient(env)) {
       const returnUrl = new URL(requestedReturn, env.origin);
       const access = accessEntry(returnUrl);
       const requestedProduct = returnUrl.searchParams.get("product") || "";
+      useBrand(requestedProduct);
       let destination = returnUrl.origin === env.origin && returnUrl.pathname === "/admin" &&
         (!requestedProduct || Object.hasOwn(products, requestedProduct))
           ? "/admin" + (requestedProduct ? "?product=" + encodeURIComponent(requestedProduct) : "")
@@ -908,6 +937,7 @@ export function createApp(store, env, client = authClient(env)) {
         );
       }
       const product = target.searchParams.get("product");
+      useBrand(product);
       const tier = target.searchParams.get("enrollment");
       const accessRequest = accessEntry(target);
       const ordinarySignup = target.searchParams.get("_signup") === "1";
@@ -1452,7 +1482,7 @@ export function createApp(store, env, client = authClient(env)) {
     }
     return new Response(null, { status: 405 });
   }
-  return async (req) => {
+  return async (req) => withBrandScope(async () => {
     let response;
     try {
       response = await handle(req);
@@ -1485,5 +1515,5 @@ export function createApp(store, env, client = authClient(env)) {
       (staffVerification ? " " + new URL(env.issuer).origin : "") + "; frame-ancestors 'none'; base-uri 'none'",
     );
     return response;
-  };
+  });
 }
