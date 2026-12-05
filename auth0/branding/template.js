@@ -84,6 +84,7 @@ export function loginTemplate(config = clients) {
     '<html lang="{{locale}}" dir="{{resolved_dir}}">',
     "<head>",
     "{%- auth0:head -%}",
+    "<title>{{ prompt.screen.texts.pageTitle }}</title>",
     "{%- case onesa_app -%}", ...looks, "{%- endcase -%}",
     '{%- if onesa_app != "" -%}' + shared + "{%- endif -%}",
     "</head>",

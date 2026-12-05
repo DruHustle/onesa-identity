@@ -56,6 +56,8 @@ test("the hosted sign-in template is generated from the product palettes and sta
   assert.ok(Buffer.byteLength(current) < 100 * 1024);
   assert.equal(current.match(/\{%- auth0:head -%\}/g).length, 1);
   assert.equal(current.match(/\{%- auth0:widget -%\}/g).length, 1);
+  // A custom template must set the page title itself.
+  assert.match(current, /<title>\{\{ prompt\.screen\.texts\.pageTitle \}\}<\/title>/);
   // Request-supplied product names only select among fixed looks; they are never printed.
   assert.doesNotMatch(current, /\{\{[^}]*transaction/);
   assert.match(current, /\{%- case transaction\.params\.ext-onesa-product -%\}/);
