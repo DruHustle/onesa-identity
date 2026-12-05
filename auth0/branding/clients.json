@@ -1,0 +1,14 @@
+{
+  "_comment": "Auth0 application (client ID) -> product look for the hosted sign-in page. 'product' is a key of src/brands.js; omit it to keep the Onesa look. 'shared' clients serve several products, so they also accept ext-onesa-product from the authorize request (only products in src/brands.js). 'name' overrides the header name.",
+  "clients": {
+    "toAfd2aD67FIqdC87SkrXzt8zVkYRELH": { "label": "PasoFi & Onesa Mobile", "product": "pasofi", "shared": true },
+    "WmUeICqs0YlfsTABu6KGlsFsO99E8V27": { "label": "Onesa Farmer", "product": "farmer" },
+    "2GH6mfLh2d9SSOOInPGYXE52wDtOD9Cp": { "label": "Onesa Factory", "product": "factory" },
+    "WILyfrGA51OPDPGP37T9QGdeYAl1Suoo": { "label": "Onesa Logistics", "product": "logistics" },
+    "rvtdn6j5HU9UoOAtKqwwap0zScztP42a": { "label": "Onesa AI Platform", "product": "ai" },
+    "FNqa1wJoa7D0Ssr4BoRdhOnVymKa7Pih": { "label": "Onesa Robot & Drone", "product": "robot", "name": "Onesa Robot & Drone", "shared": true },
+    "TD2esCUCjqrcbphJs7Lyo8VWyDuJiiS0": { "label": "Onesa Intranet", "product": "intranet" },
+    "rJDO4bCpQpsJpcIhjMrniqobc5ELEup3": { "label": "Onesa Account", "shared": true },
+    "EZ1wcVKAy90hqXXye9w16oG0S34zoiPt": { "label": "Onesa Apps (native)", "shared": true }
+  }
+}

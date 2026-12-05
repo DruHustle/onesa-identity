@@ -528,6 +528,7 @@ test("the Onesa Account entry preserves invitations for sign-in and registration
     const location = new URL(start.headers.get("location"));
     assert.equal(location.origin + location.pathname, env.issuer + "authorize");
     assert.equal(location.searchParams.get("screen_hint"), hint);
+    assert.equal(location.searchParams.has("ext-onesa-product"), false);
     assert.equal(location.searchParams.get("code_challenge_method"), "S256");
     assert.equal(location.searchParams.get("redirect_uri"), env.origin + "/callback");
     assert.match(start.headers.getSetCookie()[0], path === "/register" ? /Max-Age=900$/ : /Max-Age=300$/);
@@ -955,6 +956,7 @@ test("protected entry offers normal signup and queues staff access only on an ex
   const started = await call(returnPath);
   const params = new URL(started.headers.get("location")).searchParams;
   assert.equal(params.get("screen_hint"), "signup");
+  assert.equal(params.get("ext-onesa-product"), "pasofi");
   const response = await call("/callback?code=fixture&state=" + params.get("state"), "GET", undefined,
     { cookie: started.headers.getSetCookie()[0].split(";")[0] });
   assert.equal(response.headers.get("location"), path);
