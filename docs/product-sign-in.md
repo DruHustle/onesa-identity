@@ -85,8 +85,11 @@ invalid" and leaves no tenant log. A connection `PATCH` replaces the whole
 `options` object, so send all of it.
 
 Signing up with an email that already has an account on the connection shows
-"This email is already registered. Sign in instead." (`email-in-use` in
-`auth0/branding/text.json`).
+"This email is already registered. Sign in instead." For a database connection,
+Auth0 reports that case on the sign-up page as `auth0-users-validation`, not
+`email-in-use`, and otherwise shows a generic "Something went wrong". The
+tenant log still says "The user already exists." Both keys carry the message in
+`auth0/branding/text.json`.
 
 Settings (both Actions unless noted). The production values are public
 identifiers, so the Actions carry them in code. An Action secret with the same
