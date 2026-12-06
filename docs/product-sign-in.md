@@ -72,15 +72,23 @@ issuer namespace and rejects realm tokens on every staff path.
 `auth0/pre-registration.cjs` allows sign-up on that connection only from the
 listed PasoFi callbacks.
 
-Action secrets (both Actions unless noted):
+Settings (both Actions unless noted). The production values are public
+identifiers, so the Actions carry them in code. An Action secret with the same
+name replaces one for another tenant, and an empty secret turns the PasoFi
+login off. Do not add or edit these as Action secrets on the production
+tenant: sending a secrets list to the Management API removes every secret left
+out of it, and existing values cannot be read back.
 
-| Secret | Value |
+| Setting | Production value |
 |---|---|
 | `PASOFI_CUSTOMER_CONNECTION` | `pasofi-customers` |
-| `PASOFI_CUSTOMER_CLIENTS` | the PasoFi application's client ID |
-| `PASOFI_CUSTOMER_CALLBACKS` | comma-separated web, hotspot and app callbacks |
-| `PASOFI_CUSTOMER_AUDIENCE` | the PasoFi API identifier (post-login only) |
-| `PASOFI_SHARED_CUSTOMER_LOGIN` | `closed` once no PasoFi customer uses the shared login (post-login only, optional) |
+| `PASOFI_CUSTOMER_CLIENTS` | `X5RLaFllkhATu8iAWBsNJTw2a7cSIk0u` (the public "PasoFi" application) |
+| `PASOFI_CUSTOMER_CALLBACKS` | the web, hotspot and app callbacks of that application |
+| `PASOFI_CUSTOMER_AUDIENCE` | `https://api.pasofi.mobile.onesa.eu` (post-login only) |
+| `PASOFI_SHARED_CUSTOMER_LOGIN` | unset; `closed` once no PasoFi customer uses the shared login (post-login only) |
+
+Deploy Action changes with a code-only update (`PATCH` with `code` and no
+`secrets`), then deploy the action; secrets are kept unchanged.
 
 PasoFi deletes a closed account's login itself through the Management API
 after checking that the user belongs to the PasoFi connection.

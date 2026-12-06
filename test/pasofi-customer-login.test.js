@@ -30,6 +30,19 @@ const settings = {
   PASOFI_CUSTOMER_CALLBACKS: web + ", " + app,
 };
 const json = (value) => JSON.parse(JSON.stringify(value));
+// The tenant's real values, which the Actions carry in code.
+const productionCallbacks = [
+  "https://pasofi.mobile.onesa.eu/onesa-callback.html",
+  "https://hotspot.pasofi.mobile.onesa.eu/onesa-callback.html",
+  "https://pasofi.mobile.onesa.eu/native/onesa-callback.html",
+  "com.onesa.pasofi.identity://login/callback",
+];
+const production = {
+  client: { client_id: "X5RLaFllkhATu8iAWBsNJTw2a7cSIk0u" },
+  resource_server: { identifier: "https://api.pasofi.mobile.onesa.eu" },
+  request: { query: { audience: "https://api.pasofi.mobile.onesa.eu" } },
+};
+const onesaOnly = Object.fromEntries(Object.entries(settings).filter(([key]) => !key.startsWith("PASOFI_")));
 
 // Mirrors the Action's derivation so the expected ID is computed independently.
 function expectedId(userId) {
@@ -167,7 +180,45 @@ for (const [label, code] of variants) {
     const renewal = await execute(code, login({ ...shared, transaction: { protocol: "oauth2-refresh-token", acr_values: [] } }));
     assert.equal(renewal.requests.length, 1);
   });
+
+  test(label + ": without PasoFi secrets the production settings in the code apply", async () => {
+    // Only the Onesa secrets exist, as in the tenant.
+    const live = (overrides = {}) => ({ ...login({ ...production, ...overrides }), secrets: { ...onesaOnly } });
+    for (const redirect of productionCallbacks) {
+      const result = await execute(code, live({ transaction: { redirect_uri: redirect } }));
+      assert.deepEqual(result.denials, [], redirect);
+      assert.deepEqual(result.requests, []);
+      assert.equal(result.accessClaims[ns + "realm"], "pasofi-customer");
+    }
+    for (const event of [
+      live({ client: { client_id: client } }),
+      live({ transaction: { redirect_uri: web } }),
+      live({ resource_server: { identifier: audience }, request: { query: { audience } } }),
+    ]) {
+      const result = await execute(code, event);
+      assert.deepEqual(result.denials, ["PasoFi sign-in is unavailable for this application."], JSON.stringify(event));
+      assert.deepEqual(result.accessClaims, {});
+    }
+    const shared = await execute(code, live({ connection: { name: "Username-Password-Authentication", strategy: "auth0" },
+      client: { client_id: "SharedPasoFiWeb0000000000000001" } }));
+    assert.equal(shared.requests.length, 1);
+    assert.deepEqual(shared.denials, []);
+  });
 }
+
+test("without PasoFi secrets, sign-up uses the production PasoFi settings in the code", async () => {
+  for (const redirect of productionCallbacks) {
+    const result = await register(signup({ client: production.client, secrets: onesaOnly,
+      transaction: { protocol: "oidc-basic-profile", redirect_uri: redirect, response_type: ["code"] } }));
+    assert.deepEqual(result.denials, [], redirect);
+    assert.deepEqual(result.requests, []);
+  }
+  const elsewhere = await register(signup({ secrets: onesaOnly }));
+  assert.deepEqual(elsewhere.denials, [["pasofi_customer_registration_required", "Sign-up is unavailable from this page."]]);
+  const off = await register(signup({ client: production.client, secrets: { ...onesaOnly, PASOFI_CUSTOMER_CONNECTION: "" },
+    transaction: { protocol: "oidc-basic-profile", redirect_uri: productionCallbacks[0], response_type: ["code"] } }));
+  assert.equal(off.requests.length, 1);
+});
 
 async function register(event) {
   const result = { denials: [], requests: [] };

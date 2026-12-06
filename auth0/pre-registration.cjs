@@ -27,8 +27,20 @@ async function registeredApplication(event, transaction) {
 // The PasoFi customer login is its own user store. Sign-up there is only for
 // PasoFi's own sign-in pages (web, hotspot and app callbacks) and never needs
 // Onesa Identity. Returns undefined for every other connection.
+// The production settings are public identifiers, so they live here; an Action
+// secret with the same name replaces one, and an empty secret turns it off.
+const pasofiCustomerDefaults = {
+  PASOFI_CUSTOMER_CONNECTION: "pasofi-customers",
+  PASOFI_CUSTOMER_CLIENTS: "X5RLaFllkhATu8iAWBsNJTw2a7cSIk0u",
+  PASOFI_CUSTOMER_CALLBACKS: "https://pasofi.mobile.onesa.eu/onesa-callback.html," +
+    "https://hotspot.pasofi.mobile.onesa.eu/onesa-callback.html," +
+    "https://pasofi.mobile.onesa.eu/native/onesa-callback.html," +
+    "com.onesa.pasofi.identity://login/callback",
+};
 function pasofiCustomerSignup(event) {
-  const settings = event.secrets || {};
+  const settings = { ...pasofiCustomerDefaults };
+  for (const key of Object.keys(pasofiCustomerDefaults))
+    if (event.secrets && Object.hasOwn(event.secrets, key)) settings[key] = event.secrets[key];
   const connection = settings.PASOFI_CUSTOMER_CONNECTION;
   if (typeof connection !== "string" || !connection || event.connection?.name !== connection) return undefined;
   const list = (value) => typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : [];

@@ -149,9 +149,27 @@ async function applyCloudflareInfrastructureRole(event, api, continuing) {
  * different password in each product. Every sign-in through that connection is
  * decided here and never reaches the Onesa Identity registry, so it can only
  * ever produce a PasoFi customer token. Staff keep the shared Onesa login.
- * Missing settings leave every existing flow untouched.
  */
 const pasofiCustomerAcr = "urn:onesa:authentication:pasofi-customer";
+// The production settings are public identifiers (the connection name, the
+// public PasoFi client ID, its callbacks and the PasoFi API), so they live
+// here rather than in Action secrets. An Action secret with the same name
+// replaces one; an empty secret turns the PasoFi login off.
+const pasofiCustomerDefaults = {
+  PASOFI_CUSTOMER_CONNECTION: "pasofi-customers",
+  PASOFI_CUSTOMER_CLIENTS: "X5RLaFllkhATu8iAWBsNJTw2a7cSIk0u",
+  PASOFI_CUSTOMER_AUDIENCE: "https://api.pasofi.mobile.onesa.eu",
+  PASOFI_CUSTOMER_CALLBACKS: "https://pasofi.mobile.onesa.eu/onesa-callback.html," +
+    "https://hotspot.pasofi.mobile.onesa.eu/onesa-callback.html," +
+    "https://pasofi.mobile.onesa.eu/native/onesa-callback.html," +
+    "com.onesa.pasofi.identity://login/callback",
+};
+function pasofiCustomerSettings(secrets) {
+  const settings = { ...pasofiCustomerDefaults };
+  for (const key of [...Object.keys(pasofiCustomerDefaults), "PASOFI_SHARED_CUSTOMER_LOGIN"])
+    if (secrets && Object.hasOwn(secrets, key)) settings[key] = secrets[key];
+  return settings;
+}
 function pasofiCustomerList(value) {
   return typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : [];
 }
@@ -166,7 +184,7 @@ async function pasofiCustomerId(userId) {
   return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
 }
 async function applyPasoFiCustomerLogin(event, api, continuing) {
-  const settings = event.secrets || {};
+  const settings = pasofiCustomerSettings(event.secrets);
   const connection = settings.PASOFI_CUSTOMER_CONNECTION;
   if (typeof connection !== "string" || !connection) return false;
   const transaction = event.transaction || {};
