@@ -70,7 +70,23 @@ provider user ID), `products: ["pasofi"]`, `roles: ["customer"]` and
 `realm: "pasofi-customer"`. PasoFi stores these customers under their own
 issuer namespace and rejects realm tokens on every staff path.
 `auth0/pre-registration.cjs` allows sign-up on that connection only from the
-listed PasoFi callbacks.
+PasoFi application, through a listed PasoFi callback. Hosted sign-up events
+can leave out `redirect_uri` (and `response_type`). Auth0 has then already
+matched the callback to the PasoFi application's allowed callbacks, so the
+PasoFi client ID is enough. A callback that is present must still be listed.
+A refused sign-up logs the failed checks and the shape of the inputs, never
+personal data, in under 256 characters, which is all Auth0 keeps of an
+execution's logs (`GET /api/v2/actions/executions/{id}`).
+
+Create the connection with the `password_options` password settings, like
+`Username-Password-Authentication`. With the older `passwordPolicy` and
+`password_complexity_options`, hosted sign-up fails with "some body keys are
+invalid" and leaves no tenant log. A connection `PATCH` replaces the whole
+`options` object, so send all of it.
+
+Signing up with an email that already has an account on the connection shows
+"This email is already registered. Sign in instead." (`email-in-use` in
+`auth0/branding/text.json`).
 
 Settings (both Actions unless noted). The production values are public
 identifiers, so the Actions carry them in code. An Action secret with the same
