@@ -39,9 +39,14 @@ function variables(b) {
   };
 }
 
-function productStyle(b) {
+// Products whose customers have their own login see only the product's name:
+// the tenant (Onesa) logo above the form is hidden on their pages.
+const ownLogin = new Set(["pasofi"]);
+
+function productStyle(b, product) {
   const vars = Object.entries(variables(b)).map(([k, v]) => `${k}:${css(v)}`).join(";");
   return `<style>:root,.af-custom-form-container .af-form{${vars}}` +
+    (ownLogin.has(product) ? "#prompt-logo-center{display:none}" : "") +
     `body{background-color:${css(b.bg)};font-family:${css(b.font)};padding-top:64px}` +
     `.onesa-app-bar{background:${css(b.headerBg)};color:${css(b.headerInk)};border-bottom:1px solid ${css(b.headerLine)}}</style>`;
 }
@@ -63,7 +68,7 @@ export function loginTemplate(config = clients) {
   for (const product of offered) used.add(product);
   const looks = [...used].sort().map((product) => {
     const b = productBrand(product);
-    return `{%- when "${product}" -%}${productStyle(b)}` +
+    return `{%- when "${product}" -%}${productStyle(b, product)}` +
       `{%- if onesa_name == "" -%}{%- assign onesa_name = "${text(b.name)}" -%}{%- endif -%}` +
       `{%- assign onesa_label = "${text(b.label)}" -%}`;
   });
