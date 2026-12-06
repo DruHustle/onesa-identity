@@ -9,7 +9,8 @@
       "title": "Sign up",
       "description": "Enter your email and choose a password.",
       "loginActionLinkText": "Sign in",
-      "email-in-use": "This email is already registered. Sign in instead."
+      "email-in-use": "This email is already registered. Sign in instead.",
+      "auth0-users-validation": "This email is already registered. Sign in instead."
     },
     "login-id": {
       "title": "Sign in",
@@ -24,12 +25,14 @@
       "title": "Sign up",
       "description": "Enter your email to get started.",
       "loginActionLinkText": "Sign in",
-      "email-in-use": "This email is already registered. Sign in instead."
+      "email-in-use": "This email is already registered. Sign in instead.",
+      "auth0-users-validation": "This email is already registered. Sign in instead."
     },
     "signup-password": {
       "title": "Choose a password",
       "description": "Choose a password to finish signing up.",
-      "email-in-use": "This email is already registered. Sign in instead."
+      "email-in-use": "This email is already registered. Sign in instead.",
+      "auth0-users-validation": "This email is already registered. Sign in instead."
     }
   },
   "de": {
@@ -42,7 +45,8 @@
       "title": "Konto erstellen",
       "description": "Gib deine E-Mail-Adresse ein und wähle ein Passwort.",
       "loginActionLinkText": "Anmelden",
-      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
+      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
+      "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     },
     "login-id": {
       "title": "Anmelden",
@@ -57,12 +61,14 @@
       "title": "Konto erstellen",
       "description": "Gib deine E-Mail-Adresse ein.",
       "loginActionLinkText": "Anmelden",
-      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
+      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
+      "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     },
     "signup-password": {
       "title": "Passwort wählen",
       "description": "Wähle ein Passwort für dein Konto.",
-      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
+      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
+      "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     }
   }
 }
