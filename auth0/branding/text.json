@@ -8,7 +8,8 @@
     "signup": {
       "title": "Sign up",
       "description": "Enter your email and choose a password.",
-      "loginActionLinkText": "Sign in"
+      "loginActionLinkText": "Sign in",
+      "email-in-use": "This email is already registered. Sign in instead."
     },
     "login-id": {
       "title": "Sign in",
@@ -22,11 +23,13 @@
     "signup-id": {
       "title": "Sign up",
       "description": "Enter your email to get started.",
-      "loginActionLinkText": "Sign in"
+      "loginActionLinkText": "Sign in",
+      "email-in-use": "This email is already registered. Sign in instead."
     },
     "signup-password": {
       "title": "Choose a password",
-      "description": "Choose a password to finish signing up."
+      "description": "Choose a password to finish signing up.",
+      "email-in-use": "This email is already registered. Sign in instead."
     }
   },
   "de": {
@@ -38,7 +41,8 @@
     "signup": {
       "title": "Konto erstellen",
       "description": "Gib deine E-Mail-Adresse ein und wähle ein Passwort.",
-      "loginActionLinkText": "Anmelden"
+      "loginActionLinkText": "Anmelden",
+      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     },
     "login-id": {
       "title": "Anmelden",
@@ -52,11 +56,13 @@
     "signup-id": {
       "title": "Konto erstellen",
       "description": "Gib deine E-Mail-Adresse ein.",
-      "loginActionLinkText": "Anmelden"
+      "loginActionLinkText": "Anmelden",
+      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     },
     "signup-password": {
       "title": "Passwort wählen",
-      "description": "Wähle ein Passwort für dein Konto."
+      "description": "Wähle ein Passwort für dein Konto.",
+      "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     }
   }
 }

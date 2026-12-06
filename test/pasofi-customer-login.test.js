@@ -221,8 +221,8 @@ test("without PasoFi secrets, sign-up uses the production PasoFi settings in the
 });
 
 async function register(event) {
-  const result = { denials: [], requests: [] };
-  const exports = {}, console = { log: () => {} };
+  const result = { denials: [], requests: [], logs: [] };
+  const exports = {}, console = { log: (line) => result.logs.push(line) };
   runInNewContext(registration, { exports, URL, AbortSignal, console, fetch: async (url, init) => {
     result.requests.push({ url: String(url), body: JSON.parse(init.body) });
     return new Response(null, { status: 204 });
@@ -257,6 +257,40 @@ test("PasoFi sign-up is allowed from PasoFi's own callbacks only", async () => {
     assert.deepEqual(result.denials, [["pasofi_customer_registration_required", "Sign-up is unavailable from this page."]]);
     assert.deepEqual(result.requests, []);
   }
+});
+
+test("PasoFi sign-up without redirect_uri relies on the PasoFi client", async () => {
+  // The live hosted sign-up event on 2026-12-06 had no redirect_uri and no response_type.
+  const hosted = { protocol: "oidc-basic-profile" };
+  for (const event of [signup({ transaction: hosted }),
+    signup({ client: production.client, secrets: onesaOnly, transaction: hosted }),
+    signup({ transaction: { ...hosted, redirect_uri: "" } }), signup({ transaction: { ...hosted, redirect_uri: null } })]) {
+    const result = await register(event);
+    assert.deepEqual(result.denials, []);
+    assert.deepEqual(result.requests, []);
+    assert.equal(JSON.parse(result.logs[0]).event, "pasofi_signup_by_client");
+  }
+  for (const event of [signup({ client: undefined, transaction: hosted }), signup({ client: {}, transaction: hosted }),
+    signup({ client: { client_id: "OtherProductClient00000000000001" }, transaction: hosted }),
+    signup({ transaction: { protocol: "oauth2-password" } }),
+    signup({ client: production.client, secrets: { ...onesaOnly, PASOFI_CUSTOMER_CLIENTS: "" }, transaction: hosted })]) {
+    const result = await register(event);
+    assert.deepEqual(result.denials, [["pasofi_customer_registration_required", "Sign-up is unavailable from this page."]]);
+    assert.deepEqual(result.requests, []);
+  }
+});
+
+test("a refused PasoFi sign-up logs every failed check within Auth0's 256-character log limit", async () => {
+  const result = await register(signup({ client: { client_id: "OtherProductClient00000000000001" },
+    transaction: { protocol: "oauth2-resource-owner-jwt-bearer", response_type: ["token", "id_token"],
+      redirect_uri: "https://a-rather-long-host-name.example.com/" + "p".repeat(200) + "?email=person@example.com" } }));
+  assert.equal(result.denials.length, 1);
+  const line = result.logs.find((entry) => entry.includes("pasofi_signup_checks"));
+  assert.ok(line.length <= 256, `${line.length} characters`);
+  const logged = JSON.parse(line);
+  assert.deepEqual(logged.f, ["protocol", "responseType", "client", "callback"]);
+  assert.equal(logged.h, "a-rather-long-host-name.example.com");
+  assert.ok(!line.includes("person@example.com"));
 });
 
 test("other connections keep the Onesa sign-up rules", async () => {

@@ -45,14 +45,40 @@ function pasofiCustomerSignup(event) {
   if (typeof connection !== "string" || !connection || event.connection?.name !== connection) return undefined;
   const list = (value) => typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : [];
   const transaction = event.transaction;
-  return Boolean(transaction && typeof transaction === "object" && !Array.isArray(transaction) &&
-    transaction.protocol === "oidc-basic-profile" &&
-    (transaction.response_type === undefined ||
+  const valid = Boolean(transaction && typeof transaction === "object" && !Array.isArray(transaction));
+  const clientId = event.client?.client_id;
+  const knownClient = typeof clientId === "string" && list(settings.PASOFI_CUSTOMER_CLIENTS).includes(clientId);
+  const redirect = valid ? transaction.redirect_uri : undefined;
+  const noRedirect = redirect === undefined || redirect === null || redirect === "";
+  const checks = {
+    transaction: valid,
+    protocol: valid && transaction.protocol === "oidc-basic-profile",
+    responseType: valid && (transaction.response_type === undefined ||
       (Array.isArray(transaction.response_type) &&
-        transaction.response_type.length === 1 && transaction.response_type[0] === "code")) &&
-    // Auth0 has already matched the callback to the initiating application.
-    (event.client?.client_id === undefined || list(settings.PASOFI_CUSTOMER_CLIENTS).includes(event.client.client_id)) &&
-    list(settings.PASOFI_CUSTOMER_CALLBACKS).includes(transaction.redirect_uri));
+        transaction.response_type.length === 1 && transaction.response_type[0] === "code")),
+    client: clientId === undefined || knownClient,
+    // Hosted sign-up events can leave out redirect_uri (seen live on
+    // 2026-12-06). Auth0 has already matched the callback to the application's
+    // own allowed callbacks, so a PasoFi client is enough then; a callback that
+    // is present must still be one of PasoFi's.
+    callback: valid && (noRedirect ? knownClient : list(settings.PASOFI_CUSTOMER_CALLBACKS).includes(redirect)),
+  };
+  const allowed = Object.values(checks).every(Boolean);
+  if (!allowed || noRedirect) {
+    // The failed checks and the shape of the inputs, never personal data.
+    // Auth0 keeps 256 characters of an execution's logs, so this stays short.
+    const kind = (value) => Array.isArray(value) ? "array" : value === null ? "null" : typeof value;
+    let host = null, path = null;
+    try { ({ host, pathname: path } = new URL(redirect)); } catch {}
+    // Keys: f failed checks, r redirect type, h host, p path, c client ID type,
+    // k known PasoFi client, t response_type type, o overridden settings.
+    console.log(JSON.stringify({ event: allowed ? "pasofi_signup_by_client" : "pasofi_signup_checks",
+      f: Object.keys(checks).filter((key) => !checks[key]), r: kind(redirect),
+      h: host && host.slice(0, 40), p: path && path.slice(0, 28), c: kind(clientId), k: knownClient,
+      t: valid ? kind(transaction.response_type) : null,
+      o: Object.keys(pasofiCustomerDefaults).filter((key) => event.secrets && Object.hasOwn(event.secrets, key)).length }));
+  }
+  return allowed;
 }
 // END PASOFI CUSTOMER LOGIN
 
