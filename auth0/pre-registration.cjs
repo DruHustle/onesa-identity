@@ -23,7 +23,34 @@ async function registeredApplication(event, transaction) {
   }
 }
 
+// BEGIN PASOFI CUSTOMER LOGIN
+// The PasoFi customer login is its own user store. Sign-up there is only for
+// PasoFi's own sign-in pages (web, hotspot and app callbacks) and never needs
+// Onesa Identity. Returns undefined for every other connection.
+function pasofiCustomerSignup(event) {
+  const settings = event.secrets || {};
+  const connection = settings.PASOFI_CUSTOMER_CONNECTION;
+  if (typeof connection !== "string" || !connection || event.connection?.name !== connection) return undefined;
+  const list = (value) => typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : [];
+  const transaction = event.transaction;
+  return Boolean(transaction && typeof transaction === "object" && !Array.isArray(transaction) &&
+    transaction.protocol === "oidc-basic-profile" &&
+    (transaction.response_type === undefined ||
+      (Array.isArray(transaction.response_type) &&
+        transaction.response_type.length === 1 && transaction.response_type[0] === "code")) &&
+    // Auth0 has already matched the callback to the initiating application.
+    (event.client?.client_id === undefined || list(settings.PASOFI_CUSTOMER_CLIENTS).includes(event.client.client_id)) &&
+    list(settings.PASOFI_CUSTOMER_CALLBACKS).includes(transaction.redirect_uri));
+}
+// END PASOFI CUSTOMER LOGIN
+
 exports.onExecutePreUserRegistration = async (event, api) => {
+  const pasofi = pasofiCustomerSignup(event);
+  if (pasofi === true) return;
+  if (pasofi === false) {
+    console.log(JSON.stringify({ event: "pasofi_customer_signup_denied" }));
+    return api.access.deny("pasofi_customer_registration_required", "Sign-up is unavailable from this page.");
+  }
   const { ACCOUNT_CLIENT_ID, ACCOUNT_CALLBACK_URL } = event.secrets || {};
   const transaction = event.transaction;
   let reason;

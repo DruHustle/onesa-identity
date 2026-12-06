@@ -142,6 +142,73 @@ async function applyCloudflareInfrastructureRole(event, api, continuing) {
   return true;
 }
 // END CLOUDFLARE INFRASTRUCTURE ROLE
+// BEGIN PASOFI CUSTOMER LOGIN
+/**
+ * PasoFi customers have their own email-and-password login (a separate Auth0
+ * database connection), like Facebook and Instagram: the same email can hold a
+ * different password in each product. Every sign-in through that connection is
+ * decided here and never reaches the Onesa Identity registry, so it can only
+ * ever produce a PasoFi customer token. Staff keep the shared Onesa login.
+ * Missing settings leave every existing flow untouched.
+ */
+const pasofiCustomerAcr = "urn:onesa:authentication:pasofi-customer";
+function pasofiCustomerList(value) {
+  return typeof value === "string" ? value.split(",").map((item) => item.trim()).filter(Boolean) : [];
+}
+// A stable customer ID derived from the provider's immutable user ID, so a
+// first sign-in needs no stored state and two parallel sign-ins agree.
+async function pasofiCustomerId(userId) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode("onesa:pasofi-customer-login:v1\0" + userId)));
+  digest[6] = (digest[6] & 0x0f) | 0x80; // RFC 9562 version 8 (custom, name-based)
+  digest[8] = (digest[8] & 0x3f) | 0x80; // RFC 9562 variant
+  const hex = Array.from(digest.subarray(0, 16), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+}
+async function applyPasoFiCustomerLogin(event, api, continuing) {
+  const settings = event.secrets || {};
+  const connection = settings.PASOFI_CUSTOMER_CONNECTION;
+  if (typeof connection !== "string" || !connection) return false;
+  const transaction = event.transaction || {};
+  const refresh = transaction.protocol === "oauth2-refresh-token";
+  const requested = Array.isArray(transaction.acr_values) ? transaction.acr_values
+    : String(transaction.acr_values || "").split(/\s+/).filter(Boolean);
+  if (event.connection?.name !== connection) {
+    // Once PasoFi customers have moved, the shared Onesa login no longer
+    // issues new PasoFi customer sign-ins.
+    if (settings.PASOFI_SHARED_CUSTOMER_LOGIN === "closed" && !refresh && requested.includes(pasofiCustomerAcr)) {
+      api.access.deny("PasoFi sign-in has moved. Return to PasoFi and sign in again.");
+      return true;
+    }
+    return false;
+  }
+  const deny = () => {
+    api.access.deny("PasoFi sign-in is unavailable for this application.");
+    return true;
+  };
+  const audience = settings.PASOFI_CUSTOMER_AUDIENCE;
+  if (continuing || event.connection?.strategy !== "auth0" ||
+      !pasofiCustomerList(settings.PASOFI_CUSTOMER_CLIENTS).includes(event.client?.client_id) ||
+      typeof audience !== "string" || !audience || event.resource_server?.identifier !== audience ||
+      Object.hasOwn(event.request?.query || {}, "audience") && event.request.query.audience !== audience ||
+      typeof event.user?.user_id !== "string" || !/^auth0\|[A-Za-z0-9_-]{1,128}$/.test(event.user.user_id) ||
+      typeof api.accessToken?.setCustomClaim !== "function") return deny();
+  if (!refresh && (transaction.protocol !== "oidc-basic-profile" ||
+      requested.length !== 1 || requested[0] !== pasofiCustomerAcr ||
+      !pasofiCustomerList(settings.PASOFI_CUSTOMER_CALLBACKS).includes(transaction.redirect_uri))) return deny();
+  if (event.user.email_verified !== true) {
+    // PasoFi shows its own "verify your email" guidance for this reason.
+    api.access.deny("PasoFi email verification is required.");
+    return true;
+  }
+  const ns = "https://onesa.eu/claims/";
+  api.accessToken.setCustomClaim(ns + "user_id", await pasofiCustomerId(event.user.user_id));
+  api.accessToken.setCustomClaim(ns + "products", ["pasofi"]);
+  api.accessToken.setCustomClaim(ns + "roles", ["customer"]);
+  api.accessToken.setCustomClaim(ns + "realm", "pasofi-customer");
+  return true;
+}
+// END PASOFI CUSTOMER LOGIN
 /**
  * Infrastructure applications authorize against the existing Portal resource.
  * Cloudflare Access and the Portainer owner client have independent bindings.
@@ -293,6 +360,7 @@ async function farmerMfaProof(event, api, policyOrigin, policyKey, audience, con
 async function applyPolicy(event, api, continuing = false) {
   if (await applyDirectInfrastructureRole(event, api, continuing)) return;
   if (await applyCloudflareInfrastructureRole(event, api, continuing)) return;
+  if (await applyPasoFiCustomerLogin(event, api, continuing)) return;
   const deny = () =>
     api.access.deny("Onesa access is unavailable for this application.");
   const { POLICY_URL, POLICY_ORIGIN, POLICY_KEY } = event.secrets || {};

@@ -47,3 +47,40 @@ configured issuer and an independently approved owner receipt. Confirm the
 store backup and both administrators' MFA first. Then verify both can sign in.
 The command records each grant in the audit journal and clears old Identity
 sessions. Normal assignment and revocation use the console.
+
+## PasoFi customer login
+
+PasoFi customers sign in with their own email and password, held in a
+separate Auth0 database connection (`pasofi-customers`). It works like
+Facebook and Instagram: the same email can have a different password in
+PasoFi and in other Onesa products, and a PasoFi password reset changes only
+the PasoFi password. PasoFi staff and administrators keep the shared Onesa
+login with its second factor.
+
+The connection is enabled only on the dedicated PasoFi application, which
+PasoFi's web, hotspot and app sign-in all use. Shared applications never get
+it, because a request that does not name one of several database
+connections can land in the wrong store.
+
+`auth0/post-login.cjs` decides every PasoFi-login transaction itself and never
+calls Identity's registry. It requires the configured client, the PasoFi API
+audience, the PasoFi customer ACR and a listed callback for interactive
+sign-in, and a verified email. It issues `user_id` (a UUID derived from the
+provider user ID), `products: ["pasofi"]`, `roles: ["customer"]` and
+`realm: "pasofi-customer"`. PasoFi stores these customers under their own
+issuer namespace and rejects realm tokens on every staff path.
+`auth0/pre-registration.cjs` allows sign-up on that connection only from the
+listed PasoFi callbacks.
+
+Action secrets (both Actions unless noted):
+
+| Secret | Value |
+|---|---|
+| `PASOFI_CUSTOMER_CONNECTION` | `pasofi-customers` |
+| `PASOFI_CUSTOMER_CLIENTS` | the PasoFi application's client ID |
+| `PASOFI_CUSTOMER_CALLBACKS` | comma-separated web, hotspot and app callbacks |
+| `PASOFI_CUSTOMER_AUDIENCE` | the PasoFi API identifier (post-login only) |
+| `PASOFI_SHARED_CUSTOMER_LOGIN` | `closed` once no PasoFi customer uses the shared login (post-login only, optional) |
+
+PasoFi deletes a closed account's login itself through the Management API
+after checking that the user belongs to the PasoFi connection.
