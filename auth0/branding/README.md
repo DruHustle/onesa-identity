@@ -22,4 +22,4 @@ node auth0/branding/emails.js --write   # regenerate auth0/branding/emails/*.jso
 node auth0/branding/emails.js --check   # exit 1 if they are stale
 ```
 
-Apply each file as the Management API body of `PATCH /api/v2/email-templates/{template}` (use `POST /api/v2/email-templates` when the tenant has no such template yet), for example `auth0 api patch email-templates/verify_email --data "$(cat auth0/branding/emails/verify_email.json)"`. Templates need the tenant's own email provider (Resend). Roll back by disabling the template (`{"enabled": false}`) so Auth0 sends its default email.
+Apply each file as the Management API body of `PATCH /api/v2/email-templates/{template}` (use `POST /api/v2/email-templates` when the tenant has no such template yet), for example `auth0 api patch email-templates/verify_email --data "$(cat auth0/branding/emails/verify_email.json)"`. Each file carries the sender (`from`), which Auth0 requires when it creates a template; it is the Resend provider's default address. Templates need the tenant's own email provider (Resend). Roll back by disabling the template (`{"enabled": false}`) so Auth0 sends its default email.

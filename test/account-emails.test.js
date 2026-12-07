@@ -13,6 +13,8 @@ test("account emails cover email verification and password reset as Liquid templ
   for (const t of templates) {
     assert.equal(t.syntax, "liquid");
     assert.equal(t.enabled, true);
+    // POST /api/v2/email-templates rejects a template without a sender.
+    assert.equal(t.from, "Onesa <notifications@onesa.eu>");
     assert.match(t.subject, /\{\{ application\.name \| default: "Onesa" \}\}/);
     // Everything a person or link can influence is escaped.
     assert.doesNotMatch(t.body, /\{\{ (url|user\.email) \}\}/);

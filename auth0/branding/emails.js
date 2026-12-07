@@ -141,11 +141,16 @@ function body(config, message) {
   ].join("\n");
 }
 
+// Auth0 requires a sender when it creates a template (POST). This is the
+// tenant's email provider default (Resend), the address Auth0's own emails used.
+export const emailSender = "Onesa <notifications@onesa.eu>";
+
 /** Management API bodies for PATCH /api/v2/email-templates/{template} (POST when the template is new). */
 export function emailTemplates(config = clients) {
   return Object.entries(messages).map(([template, message]) => ({
     template,
     enabled: true,
+    from: emailSender,
     syntax: "liquid",
     // The subject is rendered on its own; the application's name keeps it simple.
     subject: message.subject.replaceAll("{{ e_name }}", '{{ application.name | default: "Onesa" }}'),
