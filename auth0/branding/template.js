@@ -48,7 +48,8 @@ function productStyle(b, product) {
   return `<style>:root,.af-custom-form-container .af-form{${vars}}` +
     (ownLogin.has(product) ? "#prompt-logo-center{display:none}" : "") +
     `body{background-color:${css(b.bg)};font-family:${css(b.font)};padding-top:64px}` +
-    `.onesa-app-bar{background:${css(b.headerBg)};color:${css(b.headerInk)};border-bottom:1px solid ${css(b.headerLine)}}</style>`;
+    `.onesa-app-bar{background:${css(b.headerBg)};color:${css(b.headerInk)};border-bottom:1px solid ${css(b.headerLine)}}` +
+    (b.labelInk ? `.onesa-app-bar .onesa-app-label{color:${css(b.labelInk)};opacity:1}` : "") + "</style>";
 }
 
 export function loginTemplate(config = clients) {
