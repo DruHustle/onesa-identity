@@ -12,3 +12,14 @@ node auth0/branding/sync.js --apply
 ```
 
 The command reads `AUTH0_MANAGEMENT_TOKEN`. Check mode reports differences with exit code 1. Apply updates the default theme and merges each prompt's owned labels into the existing language overrides, then reads them back. Rerun after an interruption. Coordinate theme and prompt edits with other tenant administrators while applying. Review by entering a protected application and following its sign-up link. Custom text alone does not enable registration on a connection or approve access to a product.
+
+## Account emails
+
+`emails.js` generates the verify-email and reset-password emails from `src/brands.js` and `clients.json`, like the per-app sign-in page. A product's own Auth0 client gets that product's name, colours and support line; shared clients and other applications keep the Onesa look. Every product uses a light email body so text stays readable in mail apps. The subject uses the application's name.
+
+```sh
+node auth0/branding/emails.js --write   # regenerate auth0/branding/emails/*.json
+node auth0/branding/emails.js --check   # exit 1 if they are stale
+```
+
+Apply each file as the Management API body of `PATCH /api/v2/email-templates/{template}` (use `POST /api/v2/email-templates` when the tenant has no such template yet), for example `auth0 api patch email-templates/verify_email --data "$(cat auth0/branding/emails/verify_email.json)"`. Templates need the tenant's own email provider (Resend). Roll back by disabling the template (`{"enabled": false}`) so Auth0 sends its default email.

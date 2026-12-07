@@ -28,6 +28,8 @@ const brands = new Map([
     line: "#DCE3EC", field: "#A9B6C7", soft: "#F7F9FC", tint: "#EEF4FE",
     accent: "#0070F2", accentHover: "#005ACC", onAccent: "#FFFFFF", link: "#0063D6", focus: "#0070F2",
     headerBg: "#001A33", headerInk: "#FFFFFF", headerLine: "#001A33", top: "#0070F2", radius: "999px",
+    // The "An Onesa Mobile product" line is lime in the PasoFi app and web header.
+    labelInk: "#C7F5B5",
     mark: "wifi",
   }],
   ["mobile", {

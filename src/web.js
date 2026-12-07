@@ -44,6 +44,7 @@ const brandVariables = brand => Object.entries({
   line: brand.line, field: brand.field, soft: brand.soft, tint: brand.tint, accent: brand.accent,
   "accent-hover": brand.accentHover, "on-accent": brand.onAccent, link: brand.link, focus: brand.focus,
   "header-bg": brand.headerBg, "header-ink": brand.headerInk, "header-line": brand.headerLine, top: brand.top, radius: brand.radius,
+  "label-ink": brand.labelInk ?? brand.headerInk, "label-opacity": brand.labelInk ? "1" : ".8",
 }).map(([name, value]) => "--" + name + ": " + value + ";").join(" ");
 const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.5a5.5 5.5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg>';
 const brandMark = brand => brand.mark === "onesa"
@@ -163,7 +164,7 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 800; }
       .brand-mark svg { width: 22px; height: 22px; }
       .brand-name { display: grid; line-height: 1.15; }
-      .brand-name small { font-weight: 500; font-size: .75rem; opacity: .8; letter-spacing: 0; }
+      .brand-name small { font-weight: 500; font-size: .75rem; color: var(--label-ink); opacity: var(--label-opacity); letter-spacing: 0; }
       .brand-via { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--muted); }
 </style></head><body>
     ${brand.product ? '<div class="brand-band">' : ""}<header><a href="/account">${brandMark(brand)}<span class="brand-name">${esc(brand.name)}${brand.product ? '<small>' + esc(brand.label || "Onesa account") + '</small>' : ""}</span></a>
