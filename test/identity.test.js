@@ -1812,9 +1812,11 @@ test("product administrators verify with Identity's authenticator; other roles c
   assert.equal(verified.status, 200);
   const returnPage = await verified.text();
   assert.match(returnPage, /Continue to Onesa Drone<\/a>/);
-  const finished = await service("finish", { state });
+  const finished = await service("finish", { state, session: "auth0-session-drone-browser" });
   assert.equal(finished.status, 200);
   assert.ok(Number.isSafeInteger((await finished.json()).mfaTime));
+  // Only internal staff tools remember a code; Drone checks proof under five minutes.
+  assert.equal(store.one("SELECT count(*) AS n FROM staff_factor_sessions").n, 0);
   assert.equal((await service("finish", { state })).status, 403);
   assert.ok(store.one("SELECT 1 FROM account_authenticators WHERE id=?", actor.id));
   assert.ok(store.all("SELECT detail FROM audit WHERE action='authenticator-enrolled' AND target=?", actor.id)
@@ -1828,6 +1830,70 @@ test("product administrators verify with Identity's authenticator; other roles c
   store.change(admin.id, actor.id, revision, { kind: "grant", product: "drone", role: "administrator", status: "revoked" });
   assert.equal((await service("start", {})).status, 403);
   assert.equal((await service("finish", { state: second })).status, 403);
+});
+
+test("an internal staff tool's code lasts its own Auth0 session for eight hours, never another product or browser", async t => {
+  const docs = "https://api.docs.onesa.test", drone = "https://api.drone.onesa.test";
+  const resources = new Map([
+    [docs, { product: "internal-documents", clients: ["intranet-web"] }],
+    [drone, { product: "drone", clients: ["drone-web"] }],
+  ]);
+  const { call, store, admin } = await fixture(t, { authenticatorKey: Buffer.alloc(32, 7), resources });
+  const actor = store.register(env.issuer, "oidc|docs-editor", "docs-editor@example.test");
+  store.change(admin.id, actor.id, actor.revision, { kind: "status", status: "active" });
+  store.change(admin.id, actor.id, actor.revision + 1, { kind: "grant", product: "internal-documents", role: "editor", status: "active" });
+  store.change(admin.id, actor.id, actor.revision + 2, { kind: "grant", product: "drone", role: "administrator", status: "active" });
+  const key = { authorization: "Bearer " + env.policyKey };
+  const decide = async (audience, client, session) => {
+    const response = await call("/internal/decision", "POST",
+      JSON.stringify({ subject: "oidc|docs-editor", audience, client, session }), key);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const browser = "auth0-session-of-the-editors-laptop";
+  const before = await decide(docs, "intranet-web", browser);
+  assert.equal(before.require_mfa, true);
+  assert.equal(before.factor_time, undefined);
+
+  // The editor enters a code once, in this browser session.
+  const step = "/account/pasofi-authenticator", state = "docs-state-from-the-original-auth0-transaction";
+  const service = (phase, values) => call("/internal/pasofi-authenticator/" + phase, "POST",
+    JSON.stringify({ subject: "oidc|docs-editor", clientId: "intranet-web", audience: docs, continuation: "state", ...values }), key);
+  const { ticket } = await (await service("start", { allowEnrollment: true })).json();
+  const begun = await call(step + "?ticket=" + ticket + "&state=" + state);
+  const cookies = { cookie: begun.headers.getSetCookie()[0].split(";")[0], origin: env.origin };
+  const html = await (await call(step, "GET", undefined, cookies)).text();
+  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7]+)</)[1];
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = Array.from(setupKey, char => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");
+  const raw = Buffer.from(bits.match(/[01]{8}/g).map(value => parseInt(value, 2)));
+  const csrf = html.match(/name="csrf" value="([^"]+)"/)[1];
+  const code = authenticatorCode(raw, Math.floor(Date.now() / 30000));
+  assert.equal((await call(step, "POST", new URLSearchParams({ csrf, code }).toString(), cookies)).status, 200);
+  const finished = await service("finish", { state, session: browser });
+  assert.equal(finished.status, 200);
+  const { mfaTime } = await finished.json();
+  const row = store.one("SELECT session_hash,verified_at FROM staff_factor_sessions WHERE id=?", actor.id);
+  assert.ok(row && !row.session_hash.includes(browser), "only a hash of the session id is stored");
+
+  // Later sign-ins in the same session reuse the real verification time.
+  assert.equal((await decide(docs, "intranet-web", browser)).factor_time, mfaTime);
+  // Another browser (or a password alone on another device) has another session.
+  assert.equal((await decide(docs, "intranet-web", "auth0-session-of-someone-elses-phone")).factor_time, undefined);
+  assert.equal((await decide(docs, "intranet-web", undefined)).factor_time, undefined);
+  // Other products keep their own fresh proof, even in the same session.
+  const droneDecision = await decide(drone, "drone-web", browser);
+  assert.equal(droneDecision.require_mfa, true);
+  assert.equal(droneDecision.factor_time, undefined);
+  // After eight hours the code no longer counts.
+  store.run("UPDATE staff_factor_sessions SET verified_at=? WHERE id=?", Date.now() - 8 * 3600 * 1000 - 1000, actor.id);
+  assert.equal((await decide(docs, "intranet-web", browser)).factor_time, undefined);
+  // A suspended account gets no decision at all.
+  store.run("UPDATE staff_factor_sessions SET verified_at=? WHERE id=?", Date.now() - 60000, actor.id);
+  const revision = store.one("SELECT revision FROM accounts WHERE id=?", actor.id).revision;
+  store.change(admin.id, actor.id, revision, { kind: "status", status: "suspended" });
+  assert.equal((await call("/internal/decision", "POST",
+    JSON.stringify({ subject: "oidc|docs-editor", audience: docs, client: "intranet-web", session: browser }), key)).status, 403);
 });
 
 test("Portal administrator has no Identity access; stale MFA and forged form denied", async (t) => {

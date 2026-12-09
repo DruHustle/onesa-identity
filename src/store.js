@@ -175,6 +175,14 @@ export function openStore(path, { existingOnly = false } = {}) {
       product TEXT, purpose TEXT, nonce TEXT
     );
     CREATE INDEX IF NOT EXISTS pasofi_authenticator_flow_expiry ON pasofi_authenticator_flows(expires);
+    -- An internal staff tool's authenticator code, remembered for one Auth0
+    -- browser session (hashed id) so later sign-ins there reuse its real time.
+    CREATE TABLE IF NOT EXISTS staff_factor_sessions(
+      session_hash TEXT PRIMARY KEY,
+      id TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+      verified_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS staff_factor_session_age ON staff_factor_sessions(verified_at);
     CREATE TABLE IF NOT EXISTS recovery_limit(id TEXT PRIMARY KEY REFERENCES accounts, next INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS verification_email_limit(subject_hash TEXT PRIMARY KEY, next INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS account_deletion_requests(

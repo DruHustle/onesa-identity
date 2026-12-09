@@ -2,7 +2,7 @@ import * as oidc from "openid-client";
 import qrcode from "qrcode-generator";
 import { infrastructureEntry, isRegistrationEntry, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { accountAuthenticator } from "./authenticator.js";
+import { accountAuthenticator, validAuthSession } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
 import { currentBrand, useBrand, withBrandScope } from "./brands.js";
 import {
@@ -606,7 +606,7 @@ export function createApp(store, env, client = authClient(env)) {
     if (["/internal/pasofi-authenticator/start", "/internal/pasofi-authenticator/finish"].includes(p) && method === "POST") {
       if (!authenticator || !compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
-      const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce, redirectUri } = await req.json();
+      const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce, redirectUri, session } = await req.json();
       const resource = resourceFor(audience, redirectUri);
       const actor = typeof subject === "string" && subject.length <= 512 && store.lookup(env.issuer, subject);
       if (!actor || actor.status !== "active" || !resource?.clients.includes(clientId))
@@ -629,7 +629,13 @@ export function createApp(store, env, client = authClient(env)) {
           typeof state !== "string" || !/^[\w.~\-]{16,1024}$/.test(state))
         return new Response(null, { status: 403 });
       const proof = authenticator.finishPasoFi(actor.id, clientId, audience, state, receipt, now, context);
-      return proof ? Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) }) : new Response(null, { status: 403 });
+      if (!proof) return new Response(null, { status: 403 });
+      // Internal staff tools reuse this code for the rest of the same Auth0
+      // browser session (eight hours at most); every other product still asks
+      // at each sign-in, because their own checks want proof under five minutes.
+      if (!farmerFactor && internalProducts.has(resource.product) && validAuthSession(session))
+        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now);
+      return Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) });
     }
     if (p === pasoFiFactorPath && ["GET", "POST"].includes(method)) {
       if (!authenticator) return page("Authenticator unavailable", '<a href="/account">Open account settings</a>', 503);
@@ -719,7 +725,7 @@ export function createApp(store, env, client = authClient(env)) {
     if (p === "/internal/decision" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
-      const { subject, audience, client: clientId, enrollment, authenticationIntent, redirectUri, refreshProduct } = await req.json();
+      const { subject, audience, client: clientId, enrollment, authenticationIntent, redirectUri, refreshProduct, session } = await req.json();
       if (typeof subject !== "string" || subject.length > 512 || !subject)
         return new Response(null, { status: 403 });
       let actor = store.lookup(env.issuer, subject);
@@ -764,7 +770,13 @@ export function createApp(store, env, client = authClient(env)) {
         }
       }
       const decision = currentProductDecision(actor, resource);
-      return decision ? Response.json(decision) : new Response(null, { status: 403 });
+      if (!decision) return new Response(null, { status: 403 });
+      // A code verified earlier in this same Auth0 browser session, for an
+      // internal staff tool, stands for the session. Platform administrators
+      // returned above and always verify again.
+      const factorTime = decision.require_mfa === true && decision.platform_administrator !== true &&
+        internalProducts.has(decision.product) && authenticator?.staffFactor(actor.id, session, Date.now());
+      return Response.json(factorTime ? { ...decision, factor_time: Math.floor(factorTime / 1000) } : decision);
     }
     if (p === "/account/registration/resume" && method === "GET") {
       const resumes = browserResumes(req);

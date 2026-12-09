@@ -304,6 +304,24 @@ async function verificationDenial(event, policyOrigin, policyKey) {
 // BEGIN FARMER LOCAL MFA
 const farmerMfaPurpose = "farmer-sensitive-mfa";
 const farmerMfaAcr = "http://schemas.openid.net/pape/policies/2007/06/multi-factor";
+// One authenticator code lasts this long on an internal staff tool, within the
+// same Auth0 browser session (Identity holds the record and its real time).
+const staffFactorSession = 8 * 3600;
+const staffTools = ["portal", "internal-documents", "engineering-documents", "security"];
+function authSessionId(event) {
+  const id = event.session?.id;
+  return typeof id === "string" && id.length >= 8 && id.length <= 512 ? id : undefined;
+}
+// A product asking for a fresh factor (step-up ACR, or forced re-authentication)
+// never reuses an earlier code.
+function freshFactorRequested(event) {
+  const transaction = event.transaction || {};
+  const query = event.request?.query || {};
+  const words = value => Array.isArray(value) ? value : String(value || "").split(/\s+/).filter(Boolean);
+  return words(transaction.acr_values).includes(farmerMfaAcr) ||
+    [...words(transaction.prompt), ...words(query.prompt)].includes("login") ||
+    String(query.max_age ?? "") === "0";
+}
 function farmerMfaRequested(event, continuing) {
   const transaction = event.transaction || {};
   const requested = Array.isArray(transaction.acr_values) ? transaction.acr_values
@@ -455,6 +473,9 @@ async function applyPolicy(event, api, continuing = false) {
         // Selects a product on a shared API audience. Auth0 has already
         // matched it against this client's allowed callbacks.
         redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined,
+        // Lets Identity recognise a code already entered in this browser session
+        // (internal staff tools only). A refresh carries no session here.
+        session: event.transaction?.protocol === "oidc-basic-profile" ? authSessionId(event) : undefined,
         // A refresh has no redirect URI. An application that shares its API
         // audience names its product in the token request instead; Identity
         // accepts only a registered member product and the person's own grant.
@@ -521,11 +542,20 @@ async function applyPolicy(event, api, continuing = false) {
   // product role verifies with Identity's authenticator during sign-in.
   const localProductFactor = decision.require_mfa === true &&
     event.transaction?.protocol === "oidc-basic-profile";
-  if (!farmerFactor && (continuing || (localProductFactor &&
+  // Identity returns factor_time only for an internal staff tool, never for a
+  // platform administrator, and only for a code entered in this same session.
+  const sessionFactor = !continuing && !farmerFactor && localProductFactor &&
+    decision.platform_administrator !== true && staffTools.includes(decision.product) &&
+    authSessionId(event) !== undefined && !freshFactorRequested(event) &&
+    Number.isSafeInteger(decision.factor_time) && decision.factor_time > 0 &&
+    decision.factor_time <= now && now - decision.factor_time < staffFactorSession;
+  if (sessionFactor && decision.factor_time > mfaTime) mfaTime = decision.factor_time;
+  if (!farmerFactor && (continuing || (localProductFactor && !sessionFactor &&
       (decision.platform_administrator === true || !mfaTime || now - mfaTime >= 300)))) {
     if (!localProductFactor || !continuing && !api.redirect?.canRedirect()) return deny();
     const body = { subject: event.user.user_id, clientId: event.client.client_id, audience: resourceAudience,
-      redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined };
+      redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined,
+      session: authSessionId(event) };
     const phase = continuing ? "finish" : "start";
     if (continuing) {
       body.receipt = event.request?.body?.onesa_factor_receipt;
@@ -558,7 +588,7 @@ async function applyPolicy(event, api, continuing = false) {
   }
   if (!pasoFiRenewal && (decision.require_mfa === true || infrastructure) &&
       (!mfaTime || mfaTime > Math.floor(Date.now() / 1000) ||
-       Math.floor(Date.now() / 1000) - mfaTime > 300)) return deny();
+       Math.floor(Date.now() / 1000) - mfaTime > (sessionFactor ? staffFactorSession : 300))) return deny();
   const operation = transaction.protocol !== "oauth2-refresh-token" &&
     requested.includes("urn:onesa:authentication:operation-mfa");
   if (operation) {

@@ -4,6 +4,12 @@ import { digest, secret } from "./store.js";
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const validity = 300000;
 const limitWindow = 600000;
+// One verified code lasts a working session on internal staff tools (owner
+// decision 2026-12-09), matching Company Portal's own eight-hour cap.
+export const staffFactorSession = 8 * 3600 * 1000;
+export const validAuthSession = session =>
+  typeof session === "string" && session.length >= 8 && session.length <= 512;
+const sessionHash = session => digest("auth0-session:" + session);
 
 function base32(key) {
   let output = "", bits = 0, value = 0;
@@ -163,6 +169,22 @@ export function accountAuthenticator(store, key) {
           now, receipt ? digest(receipt) : null, digest(browser));
         return {status:"verified",state:flow.state,receipt};
       });
+    },
+    // Bound to the person and to the Auth0 session of the browser that entered
+    // the code: another device, or a new sign-in after sign-out, has another
+    // session and must enter its own code.
+    rememberStaffFactor(id, session, verifiedAt, now) {
+      if (!validAuthSession(session) || !Number.isSafeInteger(verifiedAt) || verifiedAt > now) return;
+      store.run("DELETE FROM staff_factor_sessions WHERE verified_at<=?", now - staffFactorSession);
+      store.run(`INSERT INTO staff_factor_sessions VALUES(?,?,?)
+        ON CONFLICT(session_hash) DO UPDATE SET id=excluded.id, verified_at=excluded.verified_at`,
+      sessionHash(session), id, verifiedAt);
+    },
+    staffFactor(id, session, now) {
+      if (!validAuthSession(session)) return undefined;
+      return store.one(`SELECT verified_at FROM staff_factor_sessions
+        WHERE session_hash=? AND id=? AND verified_at>? AND verified_at<=?`,
+      sessionHash(session), id, now - staffFactorSession, now)?.verified_at;
     },
     finishPasoFi(id, client, audience, state, receipt, now, context = {}) {
       const receiptHash = receipt ? digest(receipt) : null;
