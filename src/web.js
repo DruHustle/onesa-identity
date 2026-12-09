@@ -601,8 +601,9 @@ export function createApp(store, env, client = authClient(env)) {
             currentProductDecision(actor, resource)?.product !== "farmer" || receipt !== undefined ||
             p.endsWith("/start") && continuation !== "state") return new Response(null, { status: 403 });
       } else if (purpose !== undefined || nonce !== undefined ||
-          (resource.product !== "pasofi" &&
-            !(resource.platformAdmin === true && store.activeGrant(actor.id, platformGrant)?.role === "administrator")))
+          // Every privileged product role (and a platform administrator) verifies
+          // with this authenticator; Auth0 offers no free second factor here.
+          (resource.product !== "pasofi" && currentProductDecision(actor, resource)?.require_mfa !== true))
         return new Response(null, { status: 403 });
       const context = { product: resource.product, purpose, nonce };
       const now = Date.now();
@@ -634,10 +635,15 @@ export function createApp(store, env, client = authClient(env)) {
       useBrand(product);
       const isPasoFi = product === "pasofi";
       const isFarmer = product === "farmer" && flow.purpose === farmerMfaPurpose;
-      const productName = isPasoFi ? "PasoFi" : isFarmer ? "Smart Farmer" : "your app";
+      const knownName = isPasoFi ? "PasoFi" : isFarmer ? "Smart Farmer" : accountProducts.get(product)?.name;
+      const productName = knownName ?? "your app";
       if (!flow.enrolled && !flow.setupKey) {
-        if (!isPasoFi) return page("Start a fresh sign-in",
-          "<p>Return to the app where you started and sign in again to set up your authenticator.</p>", 403);
+        // A first authenticator is added only right after a password. Account
+        // security adds it for a sign-in that reused a session or another login.
+        if (!isPasoFi) return page("Set up your authenticator first",
+          "<p>Administrator access to " + esc(productName) + " needs a second factor. Set up your authenticator in " +
+          "account settings, then sign in to " + esc(productName) + " again.</p>" +
+          '<a class="primary" href="/account#account-security">Open account security</a>', 403);
         if (flow.continuation === "state") return page("Start a fresh PasoFi sign-in",
           '<p>Confirm your sign-in from PasoFi before adding an authenticator.</p><a class="primary" href="https://pasofi.mobile.onesa.eu/#staff">Return to PasoFi Staff</a>', 403);
         return page("Set up your authenticator first",
@@ -659,7 +665,7 @@ export function createApp(store, env, client = authClient(env)) {
             // redirects. A new document starts the provider return as a GET.
             const response = page("Returning to " + productName,
               '<p>Your authenticator was verified.</p>' +
-              '<a class="primary" rel="noreferrer" href="' + esc(next.href) + '">Continue to ' + productName + '</a>',
+              '<a class="primary" rel="noreferrer" href="' + esc(next.href) + '">Continue to ' + esc(productName) + '</a>',
               200, false, false, next.href);
             response.headers.set("referrer-policy", "no-referrer");
             response.headers.append("set-cookie", cookie("pasofi-authenticator", "", 0));
@@ -668,7 +674,7 @@ export function createApp(store, env, client = authClient(env)) {
           const response = page("Authenticator verified",
             '<form method="post" action="' + esc(next.href) + '">' +
             hidden("onesa_factor_receipt", outcome.receipt) +
-            '<button class="primary">Continue to ' + (isPasoFi ? "PasoFi Staff" : "your app") + '</button></form>');
+            '<button class="primary">Continue to ' + esc(isPasoFi ? "PasoFi Staff" : productName) + '</button></form>');
           response.headers.set("referrer-policy", "no-referrer");
           response.headers.append("set-cookie", cookie("pasofi-authenticator", "", 0));
           return response;
@@ -678,7 +684,7 @@ export function createApp(store, env, client = authClient(env)) {
         feedback = '<p role="alert">That code could not be verified. Check the current code in your authenticator app.</p>';
       }
       return page(flow.setupKey ? (isPasoFi ? "Set up your PasoFi authenticator"
-        : isFarmer ? "Set up your authenticator for Smart Farmer" : "Set up your authenticator")
+        : knownName ? "Set up your authenticator for " + knownName : "Set up your authenticator")
         : (isPasoFi ? "Verify PasoFi staff sign-in" : isFarmer ? "Verify your Smart Farmer action" : "Verify administrator sign-in"),
         (flow.setupKey ? "" : '<p>Open your authenticator app and enter the current 6-digit code for your Onesa account.</p>') +
         '<p class="muted">Signed in as <strong><!--email_off-->' + esc(flow.email) + '<!--/email_off--></strong></p>' +

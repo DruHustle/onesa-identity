@@ -498,8 +498,9 @@ async function applyPolicy(event, api, continuing = false) {
       mfaTime = proof.mfaTime;
     } catch { return deny(); }
   }
-  const localProductFactor = (decision.product === "pasofi" || decision.platform_administrator === true) &&
-    decision.require_mfa === true &&
+  // Auth0's free plan has no second factor enabled here, so every privileged
+  // product role verifies with Identity's authenticator during sign-in.
+  const localProductFactor = decision.require_mfa === true &&
     event.transaction?.protocol === "oidc-basic-profile";
   if (!farmerFactor && (continuing || (localProductFactor &&
       (decision.platform_administrator === true || !mfaTime || now - mfaTime >= 300)))) {
