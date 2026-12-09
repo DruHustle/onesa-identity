@@ -473,12 +473,12 @@ async function applyPolicy(event, api, continuing = false) {
         // Selects a product on a shared API audience. Auth0 has already
         // matched it against this client's allowed callbacks.
         redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined,
-        // A refresh has no redirect URI. An application that shares its API
-        // audience names its product in the token request instead; Identity
-        // accepts only a registered member product and the person's own grant.
         // Lets Identity recognise a code already entered in this browser session
         // (internal staff tools only). A refresh carries no session here.
         session: event.transaction?.protocol === "oidc-basic-profile" ? authSessionId(event) : undefined,
+        // A refresh has no redirect URI. An application that shares its API
+        // audience names its product in the token request instead; Identity
+        // accepts only a registered member product and the person's own grant.
         refreshProduct: event.transaction?.protocol === "oauth2-refresh-token" &&
           typeof event.request?.body?.onesa_product === "string" &&
           /^[a-z][a-z-]{0,31}$/.test(event.request.body.onesa_product) ? event.request.body.onesa_product : undefined,
