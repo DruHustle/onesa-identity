@@ -442,6 +442,9 @@ async function applyPolicy(event, api, continuing = false) {
         audience: audience.audience,
         client: event.client.client_id,
         enrollment,
+        // Selects a staff tool on a shared internal audience. Auth0 has already
+        // matched it against this client's allowed callbacks.
+        redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined,
         // The service interprets this only for the exact registered Farmer
         // resource and suppresses enrollment before any registration effect.
         authenticationIntent: farmerMfaRequested(event, continuing) ? farmerMfaPurpose : undefined,
@@ -505,7 +508,8 @@ async function applyPolicy(event, api, continuing = false) {
   if (!farmerFactor && (continuing || (localProductFactor &&
       (decision.platform_administrator === true || !mfaTime || now - mfaTime >= 300)))) {
     if (!localProductFactor || !continuing && !api.redirect?.canRedirect()) return deny();
-    const body = { subject: event.user.user_id, clientId: event.client.client_id, audience: resourceAudience };
+    const body = { subject: event.user.user_id, clientId: event.client.client_id, audience: resourceAudience,
+      redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined };
     const phase = continuing ? "finish" : "start";
     if (continuing) {
       body.receipt = event.request?.body?.onesa_factor_receipt;

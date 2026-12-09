@@ -235,6 +235,37 @@ test("every product administrator verifies with Identity's authenticator during 
   assert.equal(redirects.length, 1);
 });
 
+test("the policy passes the validated callback so a shared internal audience can select the tool", async t => {
+  const ticket = "C".repeat(43), state = "original-provider-state-c";
+  const callback = "https://docs.internal.onesa.test/callback";
+  const bodies = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const location = new URL(url), body = JSON.parse(options.body);
+    bodies.push([location.pathname, body.redirectUri]);
+    if (location.pathname === "/internal/decision")
+      return Response.json({ ...decision, product: "internal-documents", roles: ["editor"], require_mfa: true });
+    if (location.pathname.endsWith("/start")) return Response.json({ ticket });
+    return Response.json({ mfaTime: Math.floor(Date.now() / 1000) });
+  });
+  const f = fixture();
+  Object.assign(f.transaction, { acr_values: [], prompt: [], redirect_uri: callback });
+  f.event.authentication.methods = [{ name: "pwd", timestamp: new Date().toISOString() }];
+  f.api.redirect = { canRedirect: () => true, sendUserTo: () => {} };
+  await policy.onExecutePostLogin(f.event, f.api);
+  f.event.request.query = { state };
+  await policy.onContinuePostLogin(f.event, f.api);
+  assert.deepEqual(bodies, [
+    ["/internal/decision", callback], ["/internal/pasofi-authenticator/start", callback],
+    ["/internal/decision", callback], ["/internal/pasofi-authenticator/finish", callback],
+  ]);
+  assert.deepEqual(f.claims[ns + "products"], ["internal-documents"]);
+  const refresh = fixture();
+  Object.assign(refresh.transaction, { protocol: "oauth2-refresh-token", acr_values: [], prompt: [] });
+  bodies.length = 0;
+  await policy.onExecutePostLogin(refresh.event, refresh.api);
+  assert.deepEqual(bodies, [["/internal/decision", undefined]]);
+});
+
 test("operation requires the browser code flow, reauthentication, nonce, and existing enrollment", async () => {
   for (const modify of [
     f => { f.transaction.protocol = "oauth2-password"; },
