@@ -68,6 +68,14 @@ PasoFi Staff can use an authenticator already enrolled in Onesa Account. Publish
 
 Every other privileged product role uses the same step. When Identity's decision marks a sign-in `require_mfa` (an administrator or owner of any product, a platform administrator, every role of an internal staff tool such as Portal, Internal Documents or Security, and every Mobile role except `customer`), the Policy Action sends the interactive sign-in to Onesa for the code and issues `mfa_time` only after the one-use continuation is finished. The Auth0 Free tenant has no second factor of its own enabled, so this is the only way such a role signs in. The service rechecks the role at start and finish. A first authenticator is added during sign-in only after a password entered in the last five minutes; otherwise the page sends the person to account security. A refresh cannot show the step, so these roles sign in again when the five-minute proof is old (PasoFi staff renewals keep their existing exception).
 
+**One code per working session on internal staff tools.** For Portal, Internal Documents, Engineering Documents and Security, a code verified during sign-in is remembered for that Auth0 browser session, keyed by a hash of Auth0's session id and the person, for at most eight hours. Later sign-ins in the same session, including a silent `prompt=none` renewal, reuse it: Identity's decision returns `factor_time`, and the Policy Action issues `mfa_time` with that real verification time instead of asking again. Several cases always ask for a fresh code:
+- another browser or device, or a sign-in after Auth0 sign-out, because these are new sessions;
+- a platform administrator;
+- a request for a fresh factor (the multi-factor `acr_values`, `prompt=login` or `max_age=0`);
+- every other product. Their own checks want proof less than five minutes old.
+
+Refreshes are unchanged, because Auth0 Free does not tie a refresh token to its session. Products that need recent proof for a risky action check `mfa_time` themselves and step up, for example Security administrators and owners.
+
 ### Smart Farmer sensitive-action verification
 
 An account with current Smart Farmer access can request a fresh Onesa authenticator check before a sensitive action. The product starts its existing authorization code flow with PKCE, one-use state and a fresh original nonce, the standard PAPE multi-factor ACR (`http://schemas.openid.net/pape/policies/2007/06/multi-factor`), `prompt=login`, and `max_age=0`. The nonce must contain 32–128 URL-safe characters. Farmer does not request Portal's operation-MFA URN. The Policy Action always starts a new local factor for this explicit Farmer intent, even when the provider reports recent MFA. It preserves the intent, original nonce and start time in three primitive transaction-metadata fields before redirecting; continuation does not trust a replacement browser nonce.
