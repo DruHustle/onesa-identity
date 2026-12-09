@@ -478,7 +478,20 @@ export function createApp(store, env, client = authClient(env)) {
     handoff.headers.set("referrer-policy", "no-referrer");
     return handoff;
   }
-  const connectedProducts = new Set(Array.from(env.resources.values(), item => item.product));
+  // One audience can serve several products of a sharing group. Auth0 has
+  // validated a sign-in's redirect URI against the client, and an exact member
+  // callback selects that product. A refresh has no redirect URI, so it can
+  // name a member product instead. Anything else is the audience's own product.
+  // The token names that one product, so each API keeps checking its own.
+  function resourceFor(audience, redirectUri, refreshProduct) {
+    const resource = typeof audience === "string" ? env.resources.get(audience) : undefined;
+    return (typeof redirectUri === "string" &&
+      resource?.members?.find(member => member.callbacks.includes(redirectUri))) ||
+      (typeof refreshProduct === "string" && resource?.members?.find(member => member.product === refreshProduct)) ||
+      resource;
+  }
+  const registeredResources = [...env.resources.values()].flatMap(resource => [resource, ...(resource.members ?? [])]);
+  const connectedProducts = new Set(registeredResources.map(item => item.product));
   const requestedProducts = product => product === "intranet"
     ? [...intranet.keys()].filter(scope => connectedProducts.has(scope))
     : connectedProducts.has(product) && accountProducts.has(product) ? [product] : [];
@@ -490,7 +503,7 @@ export function createApp(store, env, client = authClient(env)) {
         (role !== "administrator" && !(role === "agent" && product === "pasofi"))) return null;
     return { product, role, path: accessPath(product, role) };
   }
-  const adminEnabled = new Set(Array.from(env.resources.values())
+  const adminEnabled = new Set(registeredResources
     .filter(resource => ["admin", "administrator"].includes(resource.sharedAdminRole))
     .map(resource => resource.product));
   function productPanels(session) {
@@ -593,8 +606,8 @@ export function createApp(store, env, client = authClient(env)) {
     if (["/internal/pasofi-authenticator/start", "/internal/pasofi-authenticator/finish"].includes(p) && method === "POST") {
       if (!authenticator || !compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
-      const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce } = await req.json();
-      const resource = env.resources.get(audience);
+      const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce, redirectUri } = await req.json();
+      const resource = resourceFor(audience, redirectUri);
       const actor = typeof subject === "string" && subject.length <= 512 && store.lookup(env.issuer, subject);
       if (!actor || actor.status !== "active" || !resource?.clients.includes(clientId))
         return new Response(null, { status: 403 });
@@ -706,7 +719,7 @@ export function createApp(store, env, client = authClient(env)) {
     if (p === "/internal/decision" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
-      const { subject, audience, client: clientId, enrollment, authenticationIntent } = await req.json();
+      const { subject, audience, client: clientId, enrollment, authenticationIntent, redirectUri, refreshProduct } = await req.json();
       if (typeof subject !== "string" || subject.length > 512 || !subject)
         return new Response(null, { status: 403 });
       let actor = store.lookup(env.issuer, subject);
@@ -717,7 +730,7 @@ export function createApp(store, env, client = authClient(env)) {
         (!audience || audience === new URL("userinfo", env.issuer).href)
       )
         return Response.json({ selfservice: true });
-      const resource = env.resources.get(audience);
+      const resource = resourceFor(audience, redirectUri ?? enrollment?.redirectUri, refreshProduct);
       if (!resource || !resource.clients.includes(clientId))
         return new Response(null, { status: 403 });
       let product = resource.product;

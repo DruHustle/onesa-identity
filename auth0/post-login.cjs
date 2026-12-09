@@ -375,10 +375,20 @@ async function farmerMfaProof(event, api, policyOrigin, policyKey, audience, con
 }
 // END FARMER LOCAL MFA
 
+// Onesa Account's public client ID. Auth0 gives an Account sign-in without an
+// audience its tenant-domain UserInfo resource, which the policy service does
+// not treat as Account's own, and Account checks the person's status itself
+// after sign-in. A verified Account sign-in therefore needs no policy call.
+// This matches the production Action since 2026-12 (v19).
+const accountClientId = "rJDO4bCpQpsJpcIhjMrniqobc5ELEup3";
+
 async function applyPolicy(event, api, continuing = false) {
   if (await applyDirectInfrastructureRole(event, api, continuing)) return;
   if (await applyCloudflareInfrastructureRole(event, api, continuing)) return;
   if (await applyPasoFiCustomerLogin(event, api, continuing)) return;
+  if (!continuing && event.client?.client_id === accountClientId &&
+      event.user?.email_verified === true && event.transaction?.protocol === "oidc-basic-profile" &&
+      !event.request?.query?.audience) return;
   const deny = () =>
     api.access.deny("Onesa access is unavailable for this application.");
   const { POLICY_URL, POLICY_ORIGIN, POLICY_KEY } = event.secrets || {};
@@ -442,6 +452,15 @@ async function applyPolicy(event, api, continuing = false) {
         audience: audience.audience,
         client: event.client.client_id,
         enrollment,
+        // Selects a product on a shared API audience. Auth0 has already
+        // matched it against this client's allowed callbacks.
+        redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined,
+        // A refresh has no redirect URI. An application that shares its API
+        // audience names its product in the token request instead; Identity
+        // accepts only a registered member product and the person's own grant.
+        refreshProduct: event.transaction?.protocol === "oauth2-refresh-token" &&
+          typeof event.request?.body?.onesa_product === "string" &&
+          /^[a-z][a-z-]{0,31}$/.test(event.request.body.onesa_product) ? event.request.body.onesa_product : undefined,
         // The service interprets this only for the exact registered Farmer
         // resource and suppresses enrollment before any registration effect.
         authenticationIntent: farmerMfaRequested(event, continuing) ? farmerMfaPurpose : undefined,
@@ -505,7 +524,8 @@ async function applyPolicy(event, api, continuing = false) {
   if (!farmerFactor && (continuing || (localProductFactor &&
       (decision.platform_administrator === true || !mfaTime || now - mfaTime >= 300)))) {
     if (!localProductFactor || !continuing && !api.redirect?.canRedirect()) return deny();
-    const body = { subject: event.user.user_id, clientId: event.client.client_id, audience: resourceAudience };
+    const body = { subject: event.user.user_id, clientId: event.client.client_id, audience: resourceAudience,
+      redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined };
     const phase = continuing ? "finish" : "start";
     if (continuing) {
       body.receipt = event.request?.body?.onesa_factor_receipt;
