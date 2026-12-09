@@ -45,6 +45,10 @@ export const sharedProducts = new Set(["factory", "logistics", "farmer", "ai", "
 export const configurableAdminRoles = new Set(["factory", "logistics", "farmer"]);
 // Onesa's own staff tools. Every sign-in to them is a staff sign-in.
 export const internalProducts = new Set(["portal", "internal-documents", "engineering-documents", "security"]);
+// Products that may share one API audience. Customer-facing products never
+// share, except PasoFi and Mobile: the owner decided on 2026-12-09 that PasoFi
+// is a future Mobile product. Every token still names exactly one product.
+export const audienceGroups = [internalProducts, new Set(["pasofi", "mobile"])];
 export const platformGrant = "platform";
 
 // The immutable account journal is already backed up and replayed with each stable identity.

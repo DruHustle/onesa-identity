@@ -538,6 +538,80 @@ test("shared clients enroll from an exact verified product callback and check gr
   assert.equal((await issue({ user: { user_id: formerSubject, email: formerEmail, email_verified: true } })).denied.length, 1);
   assert.equal(store.activeGrant(former.id, "pasofi"), undefined);
 });
+test("PasoFi and Mobile share one audience: the callback or a named refresh selects Mobile, never a PasoFi grant", async (t) => {
+  const audience = "https://pasofi-api.example.test";
+  const web = "shared-web", native = "shared-native";
+  const pasoFiWeb = "https://pasofi.example.test/callback";
+  const pasoFiNative = "https://app.pasofi.example.test/ios/callback";
+  const mobileWeb = "https://mobile.example.test/api/v1/auth/onesa/callback";
+  const mobile = { product: "mobile", clients: [web], callbacks: [mobileWeb],
+    enrollmentCallbacks: [{ client: web, redirectUri: mobileWeb }] };
+  const entry = { product: "pasofi", clients: [web, native], enrollmentCallbacks: [
+    { client: web, redirectUri: pasoFiWeb }, { client: native, redirectUri: pasoFiNative }], members: [mobile] };
+  const config = value => configuration({
+    OIDC_ISSUER: env.issuer, IDENTITY_ORIGIN: env.origin, OIDC_CLIENT_ID: env.clientId,
+    OIDC_CLIENT_SECRET: "test-client-secret", ACTION_POLICY_KEY: env.policyKey.padEnd(32, "x"),
+    RESOURCE_CLIENTS_JSON: JSON.stringify({ [audience]: value }),
+  });
+  for (const change of [
+    { members: [{ ...mobile, product: "ai" }] },
+    { members: [{ ...mobile, product: "portal" }] },
+    { members: [{ ...mobile, enrollmentCallbacks: [{ client: web, redirectUri: pasoFiWeb }] }] },
+    { members: [{ ...mobile, callbacks: [pasoFiWeb], enrollmentCallbacks: undefined }] },
+    { members: [{ ...mobile, enrollmentCallbacks: [{ client: "other-web", redirectUri: mobileWeb }] }] },
+    { members: [{ ...mobile, callbacks: [mobileWeb + "?next=1"] }] },
+  ]) assert.throws(() => config({ ...entry, ...change }), /Invalid (shared audience|application enrollment) registry/,
+    JSON.stringify(change));
+  assert.throws(() => config({ product: "ai", clients: [web], members: [{ product: "mobile", clients: [web], callbacks: [mobileWeb] }] }),
+    /Invalid shared audience registry/);
+  const { resources, policyKey } = config(entry);
+  const { store } = await fixture(t, { resources, policyKey });
+  const app = createApp(store, { ...env, resources, policyKey }, {});
+  t.mock.method(globalThis, "fetch", async (url, options) =>
+    app(new Request(env.origin + new URL(url).pathname, { method: options.method, headers: options.headers, body: options.body })));
+  const secrets = {
+    POLICY_ORIGIN: env.origin, POLICY_URL: env.origin + "/internal/decision", POLICY_KEY: policyKey,
+    ACCOUNT_CLIENT_ID: env.clientId,
+  };
+  const subject = "auth0|mobile-shared-fixture";
+  const email = "mobile-first@example.test";
+  async function issue(transaction, body) {
+    const claims = {}, denied = [];
+    await action.onExecutePostLogin({
+      secrets, transaction, request: body ? { body } : {}, user: { user_id: subject, email, email_verified: true },
+      resource_server: { identifier: audience }, client: { client_id: web },
+    }, {
+      access: { deny: reason => denied.push(reason) },
+      accessToken: { setCustomClaim: (key, value) => { claims[key.replace("https://onesa.eu/claims/", "")] = value; } },
+    });
+    return { claims, denied };
+  }
+  const signIn = redirectUri => ({ protocol: "oidc-basic-profile", redirect_uri: redirectUri, response_type: ["code"] });
+  const refresh = { protocol: "oauth2-refresh-token" };
+  // A first Mobile sign-in enrolls the person as a Mobile customer only.
+  const first = await issue(signIn(mobileWeb));
+  assert.deepEqual(first.denied, []);
+  assert.deepEqual(first.claims, { user_id: first.claims.user_id, products: ["mobile"], roles: ["customer"] });
+  const account = store.lookup(env.issuer, subject);
+  assert.equal(store.activeGrant(account.id, "pasofi"), undefined);
+  // A refresh names Mobile; without the name it is a PasoFi request, which this person has no grant for.
+  assert.deepEqual((await issue(refresh, { onesa_product: "mobile" })).claims, first.claims);
+  assert.equal((await issue(refresh)).denied.length, 1);
+  assert.equal((await issue(refresh, { onesa_product: "farmer" })).denied.length, 1);
+  assert.equal((await issue(refresh, { onesa_product: ["mobile"] })).denied.length, 1);
+  // The name is read only on a refresh; a sign-in is selected by its callback.
+  assert.equal((await issue({ ...signIn(pasoFiWeb), protocol: "oidc-basic-profile" }, { onesa_product: "mobile" }))
+    .claims.products[0], "pasofi");
+  const pasoFiAccount = store.lookup(env.issuer, subject);
+  assert.equal(store.activeGrant(pasoFiAccount.id, "pasofi")?.role, "customer");
+  assert.deepEqual((await issue(refresh)).claims.products, ["pasofi"]);
+  // Revoking Mobile ends Mobile renewals and leaves PasoFi alone.
+  store.change("reviewer", account.id, store.lookup(env.issuer, subject).revision,
+    { kind: "grant", product: "mobile", role: "customer", status: "revoked" });
+  assert.equal((await issue(refresh, { onesa_product: "mobile" })).denied.length, 1);
+  assert.equal((await issue(signIn(mobileWeb))).denied.length, 1);
+  assert.deepEqual((await issue(refresh)).claims.products, ["pasofi"]);
+});
 test("platform administrators are appointed independently with a fresh factor and can lose all-product authority", async (t) => {
   const audience = "https://farmer-api.example.test";
   const resources = new Map([[audience, {product:"farmer", clients:["shared-web"], platformAdmin:true}]]);

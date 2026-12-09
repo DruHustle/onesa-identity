@@ -478,13 +478,17 @@ export function createApp(store, env, client = authClient(env)) {
     handoff.headers.set("referrer-policy", "no-referrer");
     return handoff;
   }
-  // An internal audience can serve several staff tools. Auth0 validates the
-  // transaction's redirect URI against the client first; an exact registered
-  // member callback selects that tool, and anything else is the audience's own.
-  function resourceFor(audience, redirectUri) {
+  // One audience can serve several products of a sharing group. Auth0 has
+  // validated a sign-in's redirect URI against the client, and an exact member
+  // callback selects that product. A refresh has no redirect URI, so it can
+  // name a member product instead. Anything else is the audience's own product.
+  // The token names that one product, so each API keeps checking its own.
+  function resourceFor(audience, redirectUri, refreshProduct) {
     const resource = typeof audience === "string" ? env.resources.get(audience) : undefined;
     return (typeof redirectUri === "string" &&
-      resource?.members?.find(member => member.callbacks.includes(redirectUri))) || resource;
+      resource?.members?.find(member => member.callbacks.includes(redirectUri))) ||
+      (typeof refreshProduct === "string" && resource?.members?.find(member => member.product === refreshProduct)) ||
+      resource;
   }
   const registeredResources = [...env.resources.values()].flatMap(resource => [resource, ...(resource.members ?? [])]);
   const connectedProducts = new Set(registeredResources.map(item => item.product));
@@ -715,7 +719,7 @@ export function createApp(store, env, client = authClient(env)) {
     if (p === "/internal/decision" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
-      const { subject, audience, client: clientId, enrollment, authenticationIntent, redirectUri } = await req.json();
+      const { subject, audience, client: clientId, enrollment, authenticationIntent, redirectUri, refreshProduct } = await req.json();
       if (typeof subject !== "string" || subject.length > 512 || !subject)
         return new Response(null, { status: 403 });
       let actor = store.lookup(env.issuer, subject);
@@ -726,7 +730,7 @@ export function createApp(store, env, client = authClient(env)) {
         (!audience || audience === new URL("userinfo", env.issuer).href)
       )
         return Response.json({ selfservice: true });
-      const resource = resourceFor(audience, redirectUri ?? enrollment?.redirectUri);
+      const resource = resourceFor(audience, redirectUri ?? enrollment?.redirectUri, refreshProduct);
       if (!resource || !resource.clients.includes(clientId))
         return new Response(null, { status: 403 });
       let product = resource.product;

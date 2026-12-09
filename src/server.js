@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
-import { openStore, products, configurableAdminRoles, sharedProducts, internalProducts } from "./store.js";
+import { openStore, products, configurableAdminRoles, sharedProducts, audienceGroups } from "./store.js";
 import { createApp } from "./web.js";
 import { infrastructureEntry, registrationReturns, returnKey } from "./registration-returns.js";
 
@@ -111,51 +111,65 @@ export function configuration(env) {
       new Set(resource.clients).size !== resource.clients.length
     )
       throw Error("Invalid resource registry");
-    if (resource.enrollmentCallbacks !== undefined) {
-      if (!sharedProducts.has(resource.product) || !Array.isArray(resource.enrollmentCallbacks) ||
-          !resource.enrollmentCallbacks.length)
+    // First sign-in enrollment from an exact product callback.
+    function enrollment(owner) {
+      if (owner.enrollmentCallbacks === undefined) return;
+      if (!sharedProducts.has(owner.product) || !Array.isArray(owner.enrollmentCallbacks) ||
+          !owner.enrollmentCallbacks.length)
         throw Error("Invalid application enrollment registry");
-      for (const callback of resource.enrollmentCallbacks) {
+      for (const callback of owner.enrollmentCallbacks) {
         const destination = typeof callback?.redirectUri === "string" && URL.parse(callback.redirectUri);
         if (!destination || destination.protocol !== "https:" || destination.href !== callback.redirectUri ||
             destination.username || destination.password || destination.search || destination.hash ||
             destination.hostname === origin.hostname || destination.hostname === issuer.hostname ||
             productionHosts.has(hostname(destination)) ||
-            callback.client === clientId || !resource.clients.includes(callback.client) ||
+            callback.client === clientId || !owner.clients.includes(callback.client) ||
             enrollmentReturns.has(destination.href))
           throw Error("Invalid application enrollment registry");
         enrollmentReturns.add(destination.href);
       }
     }
+    enrollment(resource);
     if (resource.members !== undefined) {
-      // Internal staff tools share one API audience on the Auth0 Free plan.
-      // The exact callback Auth0 validated for a sign-in selects the member;
-      // the entry's own product answers every other request.
+      // Products in one sharing group can use one API audience on the Auth0
+      // Free plan. The exact callback Auth0 validated for a sign-in, or the
+      // product a refresh names, selects a member; the entry's own product
+      // answers every other request.
       const valid = callback => {
         const destination = typeof callback === "string" && URL.parse(callback);
         return destination && destination.protocol === "https:" && destination.href === callback &&
           !destination.username && !destination.password && !destination.search && !destination.hash;
       };
       const members = resource.members;
+      const group = audienceGroups.find(products => products.has(resource.product));
       const seen = new Set([resource.product]), callbacks = new Set();
-      if (!internalProducts.has(resource.product) || resource.enrollmentCallbacks !== undefined ||
-          !Array.isArray(members) || !members.length)
+      if (!group || !Array.isArray(members) || !members.length)
         throw Error("Invalid shared audience registry");
       resource.members = members.map(member => {
         if (!member || typeof member !== "object" || Array.isArray(member) ||
-            Object.keys(member).some(key => !["product", "clients", "callbacks"].includes(key)) ||
-            !internalProducts.has(member.product) || seen.has(member.product) ||
+            Object.keys(member).some(key => !["product", "clients", "callbacks", "enrollmentCallbacks"].includes(key)) ||
+            !group.has(member.product) || seen.has(member.product) ||
             !Array.isArray(member.clients) || !member.clients.length ||
             member.clients.some(c => typeof c !== "string" || !c || c.trim() !== c || c.length > 256) ||
             new Set(member.clients).size !== member.clients.length ||
             !Array.isArray(member.callbacks) || !member.callbacks.length ||
             member.callbacks.some(callback => !valid(callback) || callbacks.has(callback) ||
-              new URL(callback).hostname === origin.hostname || new URL(callback).hostname === issuer.hostname))
+              new URL(callback).hostname === origin.hostname || new URL(callback).hostname === issuer.hostname) ||
+            (member.enrollmentCallbacks !== undefined && (!Array.isArray(member.enrollmentCallbacks) ||
+              member.enrollmentCallbacks.some(callback => !member.callbacks.includes(callback?.redirectUri)))))
           throw Error("Invalid shared audience registry");
+        enrollment(member);
         seen.add(member.product);
         for (const callback of member.callbacks) callbacks.add(callback);
-        return Object.freeze({ product: member.product, clients: [...member.clients], callbacks: [...member.callbacks] });
+        return Object.freeze({
+          product: member.product, clients: [...member.clients], callbacks: [...member.callbacks],
+          ...(member.enrollmentCallbacks ? { enrollmentCallbacks: member.enrollmentCallbacks.map(callback =>
+            Object.freeze({ client: callback.client, redirectUri: callback.redirectUri })) } : {}),
+        });
       });
+      // An entry's own enrollment callback must keep selecting the entry.
+      if (resource.enrollmentCallbacks?.some(callback => callbacks.has(callback.redirectUri)))
+        throw Error("Invalid shared audience registry");
     }
     resources.set(audience, resource);
   }
