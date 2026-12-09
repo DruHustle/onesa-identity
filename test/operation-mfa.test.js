@@ -266,6 +266,40 @@ test("the policy passes the validated callback so a shared internal audience can
   assert.deepEqual(bodies, [["/internal/decision", undefined]]);
 });
 
+test("a verified Onesa Account sign-in needs no policy call, as in production", async t => {
+  const calls = t.mock.method(globalThis, "fetch", async () => Response.json(decision));
+  const account = () => {
+    const f = fixture();
+    Object.assign(f.transaction, { acr_values: [], prompt: [] });
+    f.event.client = { client_id: "rJDO4bCpQpsJpcIhjMrniqobc5ELEup3" };
+    f.event.resource_server = { identifier: "https://onesa.eu.auth0.com/userinfo" };
+    f.event.request = { query: {} };
+    return f;
+  };
+  const direct = account();
+  await policy.onExecutePostLogin(direct.event, direct.api);
+  assert.equal(calls.mock.callCount(), 0);
+  assert.deepEqual(direct.denials, []);
+  assert.deepEqual(direct.claims, {});
+  // An unverified address, an API audience or a refresh still goes through the policy.
+  for (const change of [
+    f => { f.event.user.email_verified = false; },
+    f => { f.event.request.query.audience = "https://api.portal.onesa.test"; },
+    f => { f.transaction.protocol = "oauth2-refresh-token"; },
+  ]) {
+    const f = account();
+    change(f);
+    const before = calls.mock.callCount();
+    await policy.onExecutePostLogin(f.event, f.api);
+    assert.ok(f.denials.length > 0 || calls.mock.callCount() > before);
+  }
+  const other = account();
+  other.event.client = { client_id: "portal-client" };
+  const before = calls.mock.callCount();
+  await policy.onExecutePostLogin(other.event, other.api);
+  assert.equal(calls.mock.callCount(), before + 1);
+});
+
 test("operation requires the browser code flow, reauthentication, nonce, and existing enrollment", async () => {
   for (const modify of [
     f => { f.transaction.protocol = "oauth2-password"; },

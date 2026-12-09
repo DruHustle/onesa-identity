@@ -375,10 +375,20 @@ async function farmerMfaProof(event, api, policyOrigin, policyKey, audience, con
 }
 // END FARMER LOCAL MFA
 
+// Onesa Account's public client ID. Auth0 gives an Account sign-in without an
+// audience its tenant-domain UserInfo resource, which the policy service does
+// not treat as Account's own, and Account checks the person's status itself
+// after sign-in. A verified Account sign-in therefore needs no policy call.
+// This matches the production Action since 2026-12 (v19).
+const accountClientId = "rJDO4bCpQpsJpcIhjMrniqobc5ELEup3";
+
 async function applyPolicy(event, api, continuing = false) {
   if (await applyDirectInfrastructureRole(event, api, continuing)) return;
   if (await applyCloudflareInfrastructureRole(event, api, continuing)) return;
   if (await applyPasoFiCustomerLogin(event, api, continuing)) return;
+  if (!continuing && event.client?.client_id === accountClientId &&
+      event.user?.email_verified === true && event.transaction?.protocol === "oidc-basic-profile" &&
+      !event.request?.query?.audience) return;
   const deny = () =>
     api.access.deny("Onesa access is unavailable for this application.");
   const { POLICY_URL, POLICY_ORIGIN, POLICY_KEY } = event.secrets || {};
