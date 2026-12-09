@@ -13,6 +13,12 @@ node auth0/branding/sync.js --apply
 
 The command reads `AUTH0_MANAGEMENT_TOKEN`. Check mode reports differences with exit code 1. Apply updates the default theme and merges each prompt's owned labels into the existing language overrides, then reads them back. Rerun after an interruption. Coordinate theme and prompt edits with other tenant administrators while applying. Review by entering a protected application and following its sign-up link. Custom text alone does not enable registration on a connection or approve access to a product.
 
+## Per-app sign-in page
+
+`template.js` generates `universal-login.liquid`, the page template that gives the hosted sign-in the look of the app a person came from. Auth0 paints the focused field's label in the focus colour, so the generator uses an app's focus colour only when it reads as text (4.5:1) on the form, and otherwise the app's link colour. The default theme's `base_focus_color` follows the same rule.
+
+On the Free plan the page-template endpoint (`/api/v2/branding/templates/universal-login`) answers 402 "A paid subscription is required" for reads and writes (checked 2026-12-09). The template already on the tenant keeps serving, but it can be neither read back nor replaced; the theme and prompt text (`sync.js`) can still be applied. Apply the regenerated template with `PUT` on that endpoint (`{"template": "…"}`) only once the tenant allows it, after saving the current one.
+
 ## Account emails
 
 `emails.js` generates the verify-email and reset-password emails from `src/brands.js` and `clients.json`, like the per-app sign-in page. A product's own Auth0 client gets that product's name, colours and support line; shared clients and other applications keep the Onesa look. Every product uses a light email body so text stays readable in mail apps. The subject uses the application's name.

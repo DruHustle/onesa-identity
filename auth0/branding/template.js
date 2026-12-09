@@ -26,10 +26,31 @@ const text = (value) => {
 };
 const productParam = /^[a-z][a-z-]{0,27}$/;
 
+const luminance = (hex) => {
+  const match = /^#([0-9a-f]{6})$/i.exec(hex);
+  if (!match) return null;
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const c = parseInt(match[1].slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+export const contrast = (a, b) => {
+  const [x, y] = [luminance(a), luminance(b)];
+  if (x === null || y === null) return 0;
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+// Auth0 also paints the focused field's floating label in the focus colour,
+// so it must read as text on the form (4.5:1). An app's focus ring colour
+// (Farmer's yellow) can fail that; then the link or accent colour is used.
+export function loginFocus(b) {
+  return [b.focus, b.link, b.accent].find((colour) => contrast(colour, b.surface) >= 4.5) ?? b.link;
+}
+
 /** Auth0's theme variables (defined on :root by auth0:head) mapped from a product palette. */
 function variables(b) {
   return {
-    "--primary-color": b.accent, "--button-font-color": b.onAccent, "--base-focus-color": b.focus,
+    "--primary-color": b.accent, "--button-font-color": b.onAccent, "--base-focus-color": loginFocus(b),
     "--base-hover-color": b.accentHover, "--link-color": b.link, "--page-background-color": b.bg,
     "--widget-background-color": b.surface, "--box-border-color": b.line, "--border-default-color": b.field,
     "--font-default-color": b.ink, "--title-font-color": b.heading, "--font-light-color": b.muted,

@@ -46,15 +46,17 @@ const brandVariables = brand => Object.entries({
   "header-bg": brand.headerBg, "header-ink": brand.headerInk, "header-line": brand.headerLine, top: brand.top, radius: brand.radius,
   "label-ink": brand.labelInk ?? brand.headerInk, "label-opacity": brand.labelInk ? "1" : ".8",
 }).map(([name, value]) => "--" + name + ": " + value + ";").join(" ");
+const onesaIcon = "https://onesa.eu/brand/icons/v1/onesa-company-180.png";
 const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.5a5.5 5.5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg>';
 const brandMark = brand => brand.mark === "onesa"
-  ? '<img src="https://onesa.eu/brand/icons/v1/onesa-company-180.png" alt="" width="32" height="32">'
+  ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
   : '<span class="brand-mark" aria-hidden="true">' + (brand.mark === "wifi" ? wifiMark : esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
 const page = (title, body, status = 200, wide = false, administration = false, resume = null, brand = currentBrand()) =>
   new Response(`<!doctype html><html lang="en"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     ${resume ? '<meta http-equiv="refresh" content="0;url=' + esc(resume) + '">' : ""}
     <title>${esc(title)}</title>
+    <link rel="icon" href="${onesaIcon}">
     <style>
       :root { ${brandVariables(brand)} }
       * { box-sizing: border-box; }
@@ -214,7 +216,7 @@ const signInFailure = (code, description, destination, env) => {
     invalid_grant: ["Sign-in could not be completed", "The authorization code expired or was already used. Start a fresh sign-in from the product.", 400],
     mfa_required: ["Multi-factor authentication required", "Complete the multi-factor prompt to continue. If no prompt appears, restart sign-in and try again.", 403],
     mfa_enrollment_needed: ["Authenticator setup required", "Set up the required authenticator for your account, then retry sign-in.", 403],
-    account_disabled: ["account disabled", "This account is disabled. Contact your Onesa administrator if you believe this is a mistake.", 403],
+    account_disabled: ["Account disabled", "This account is disabled. Contact your Onesa administrator if you believe this is a mistake.", 403],
   };
   const known = Object.hasOwn(messages, code) ? messages[code] : null;
   if (known) {
@@ -452,6 +454,26 @@ export function createApp(store, env, client = authClient(env)) {
   function browserResumes(req) {
     return store.all("SELECT state,destination FROM registration_resumes WHERE hash=? AND expires>? ORDER BY expires DESC",
       digest(readCookie(req, "registration")), Date.now());
+  }
+  function signOut(req, sessionHash) {
+    store.atomic(() => {
+      store.run("DELETE FROM sessions WHERE hash=?", sessionHash);
+      store.run("DELETE FROM registration_resumes WHERE hash=?", digest(readCookie(req, "registration")));
+    });
+    const expiredCookies = [cookie("session", "", 0), cookie("registration", "", 0)];
+    if (!env.auth0LogoutEnabled) return redirect("/account", expiredCookies);
+    const provider = new URL("oidc/logout", env.issuer);
+    provider.search = new URLSearchParams({
+      client_id: env.clientId,
+      post_logout_redirect_uri: env.origin,
+    });
+    // Complete the same-origin form before navigating to the provider.
+    const handoff = page("Signing out",
+      '<a class="primary" href="' + esc(provider.href) + '">Continue signing out</a>',
+      200, false, false, provider.href);
+    for (const expired of expiredCookies) handoff.headers.append("set-cookie", expired);
+    handoff.headers.set("referrer-policy", "no-referrer");
+    return handoff;
   }
   const connectedProducts = new Set(Array.from(env.resources.values(), item => item.product));
   const requestedProducts = product => product === "intranet"
@@ -881,7 +903,7 @@ export function createApp(store, env, client = authClient(env)) {
         const retry = new URL(retryPath(flow.destination, env.origin), env.origin);
         retry.searchParams.set("confirm_sign_in", "1");
         return page("Confirm your sign-in",
-          '<p>Before you add your first authenticator, Confirm your password once.</p><a class="primary" href="' +
+          '<p>Before you add your first authenticator, confirm your password once.</p><a class="primary" href="' +
           esc(retry.pathname + retry.search) + '">Confirm sign-in</a>', 401);
       }
       if (oauthError)
@@ -1074,6 +1096,8 @@ export function createApp(store, env, client = authClient(env)) {
         const suffix = invite && /^[\w-]{43}$/.test(invite) ? "?invite=" + encodeURIComponent(invite) : "";
         return page(
           "Sign in",
+          '<p>One Onesa account signs you in to every Onesa product. Sign in to see your product access, ' +
+          'request access to another product, set up a second factor or close your account.</p>' +
           '<div class="actions"><a class="primary" href="/login' + suffix + '">Sign in</a>' +
           '<a href="/register' + suffix + '">Create account</a></div>',
         );
@@ -1116,6 +1140,13 @@ export function createApp(store, env, client = authClient(env)) {
         p === "/account/access" ? "#product-access" :
         p === "/account/delete" ? "#account-closure" : "#account-security";
       const back = "/account" + section;
+      // A sign-out from a page whose Account session already ended still
+      // clears this browser and, when enabled, the provider session. It
+      // changes no account data, so the same-origin check is enough.
+      if (p === "/logout" && !session) {
+        if (req.headers.get("origin") !== env.origin) return new Response(null, { status: 403 });
+        return signOut(req, sessionHash);
+      }
       const accountAction = p.startsWith("/account/") || p === "/logout";
       if (!session && accountAction)
         return page("Sign in to continue", '<p>Your session has ended.</p><a class="primary" href="/login?return=' +
@@ -1207,29 +1238,11 @@ export function createApp(store, env, client = authClient(env)) {
           "Use the password reset message to choose a new password.",
         );
       }
-      if (p === "/logout") {
-        store.atomic(() => {
-          store.run("DELETE FROM sessions WHERE hash=?", session.hash);
-          store.run("DELETE FROM registration_resumes WHERE hash=?", digest(readCookie(req, "registration")));
-        });
-        const expiredCookies = [cookie("session", "", 0), cookie("registration", "", 0)];
-        if (!env.auth0LogoutEnabled) return redirect("/account", expiredCookies);
-        const provider = new URL("oidc/logout", env.issuer);
-        provider.search = new URLSearchParams({
-          client_id: env.clientId,
-          post_logout_redirect_uri: env.origin,
-        });
-        // Complete the same-origin form before navigating to the provider.
-        const handoff = page("Signing out",
-          '<a class="primary" href="' + esc(provider.href) + '">Continue signing out</a>',
-          200, false, false, provider.href);
-        for (const expired of expiredCookies) handoff.headers.append("set-cookie", expired);
-        handoff.headers.set("referrer-policy", "no-referrer");
-        return handoff;
-      }
+      if (p === "/logout") return signOut(req, session.hash);
     }
     if (!["/admin", "/admin/change", "/admin/invite"].includes(p))
-      return page("Page unavailable", "", 404);
+      return page("Page unavailable", '<p>This address is not part of your Onesa account.</p>' +
+        '<a class="primary" href="/account">Open your account</a>', 404);
     const identityGrant = session && store.activeGrant(session.id, "identity");
     const scopeProduct = (method === "POST" ? form?.get("product") : url.searchParams.get("product")) || "";
     if (scopeProduct && !Object.hasOwn(products, scopeProduct))
@@ -1504,7 +1517,10 @@ export function createApp(store, env, client = authClient(env)) {
         );
       }
     }
-    response.headers.set("cache-control", "no-store");
+    // no-transform keeps the edge from rewriting pages (for example by
+    // injecting an analytics script, which this CSP would block anyway).
+    response.headers.set("cache-control", "no-store, no-transform");
+    response.headers.set("strict-transport-security", "max-age=63072000; includeSubDomains");
     const requestUrl = new URL(req.url);
     const staffVerification = requestUrl.pathname === pasoFiFactorPath;
     const accountVerification = requestUrl.pathname === "/account/authenticator";
@@ -1515,7 +1531,7 @@ export function createApp(store, env, client = authClient(env)) {
     response.headers.set("x-content-type-options", "nosniff");
     response.headers.set(
       "content-security-policy",
-      "default-src 'none'; img-src https://onesa.eu/brand/icons/v1/onesa-company-180.png" +
+      "default-src 'none'; img-src " + onesaIcon +
       (accountVerification || staffVerification ? " data:" : "") + "; style-src 'unsafe-inline'; form-action 'self'" +
       (staffVerification ? " " + new URL(env.issuer).origin : "") + "; frame-ancestors 'none'; base-uri 'none'",
     );

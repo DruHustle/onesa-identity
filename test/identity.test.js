@@ -541,7 +541,10 @@ test("the signed-out Account page is focused and existing feature returns still 
     const overview = await call(path);
     const html = await overview.text();
     assert.equal(overview.status, 200);
-    assert.equal(overview.headers.get("cache-control"), "no-store");
+    assert.equal(overview.headers.get("cache-control"), "no-store, no-transform");
+    assert.equal(overview.headers.get("strict-transport-security"), "max-age=63072000; includeSubDomains");
+    assert.match(html, /<link rel="icon" href="https:\/\/onesa\.eu\/brand\/icons\/v1\/onesa-company-180\.png">/);
+    assert.match(html, /One Onesa account signs you in to every Onesa product/);
     assert.equal(overview.headers.has("set-cookie"), false);
     assert.match(html, /<h1>Sign in<\/h1>/);
     assert.match(html, /href="\/login">Sign in<\/a>/);
@@ -1506,7 +1509,7 @@ test("active Onesa administrators can enroll and verify a local authenticator af
   assert.equal((await call(path, "GET", undefined, { cookie: factor })).status, 403);
   const setup = await call(path, "GET", undefined, headers);
   assert.equal(setup.status, 200);
-  assert.equal(setup.headers.get("cache-control"), "no-store");
+  assert.equal(setup.headers.get("cache-control"), "no-store, no-transform");
   assert.equal(setup.headers.get("referrer-policy"), "same-origin");
   assert.match(setup.headers.get("content-security-policy"), /img-src [^;]* data:/);
   const html = await setup.text();
@@ -2533,7 +2536,25 @@ test("Account revokes the local session before the optional Auth0 sign-out hando
     }
     const replay = await (await call("/account", "GET", undefined, headers)).text();
     assert.match(replay, /<h1>Sign in<\/h1>/);
+    // Sign out from a tab whose Account session already ended: the browser is
+    // still cleared and, when enabled, sent on to end the provider session.
+    const stale = await call("/logout", "POST", new URLSearchParams({ csrf }), headers);
+    assert.equal(stale.status, auth0LogoutEnabled ? 200 : 303);
+    assert.equal(stale.headers.getSetCookie().filter(value => value.includes("Max-Age=0")).length, 2);
+    if (auth0LogoutEnabled) assert.match(await stale.text(), /oidc\/logout\?client_id=/);
+    else assert.equal(stale.headers.get("location"), "/account");
+    const crossSite = await call("/logout", "POST", new URLSearchParams({ csrf }),
+      { cookie: member.cookie, origin: "https://outside.test" });
+    assert.equal(crossSite.status, 403);
+    assert.equal(crossSite.headers.has("set-cookie"), false);
   }
+});
+
+test("unknown Account addresses lead back to the account", async (t) => {
+  const { call } = await fixture(t);
+  const missing = await call("/no-such-page");
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /href="\/account">Open your account<\/a>/);
 });
 
 test("a stale tab does not consume the current browser's sign-in challenge", async (t) => {
