@@ -43,6 +43,8 @@ export const accountProducts = new Map([
 // Staff tools and Identity governance require their own explicit grants.
 export const sharedProducts = new Set(["factory", "logistics", "farmer", "ai", "drone", "robot", "mobile", "pasofi"]);
 export const configurableAdminRoles = new Set(["factory", "logistics", "farmer"]);
+// Onesa's own staff tools. Every sign-in to them is a staff sign-in.
+export const internalProducts = new Set(["portal", "internal-documents", "engineering-documents", "security"]);
 export const platformGrant = "platform";
 
 // The immutable account journal is already backed up and replayed with each stable identity.

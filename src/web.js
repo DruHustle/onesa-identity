@@ -6,7 +6,7 @@ import { accountAuthenticator } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
 import { currentBrand, useBrand, withBrandScope } from "./brands.js";
 import {
-  secret, digest, Rejected, products, accountProducts, registrations,
+  secret, digest, Rejected, products, accountProducts, internalProducts, registrations,
   productAdministratorRequests, sharedRole, configurableAdminRoles, platformGrant,
 } from "./store.js";
 
@@ -446,7 +446,10 @@ export function createApp(store, env, client = authClient(env)) {
       // Every privileged role requires recent MFA, including explicit grants.
       // An explicit product grant must never downgrade the authentication
       // requirements of the identical role inherited through registration.
-      ...(["administrator", "owner"].includes(role) ||
+      // Staff sign in with MFA too: every role of an internal tool and every
+      // non-customer role of Mobile, which rejects staff tokens without it.
+      ...(["administrator", "owner"].includes(role) || internalProducts.has(product) ||
+        (product === "mobile" && role !== "customer") ||
         (product === "pasofi" && ["agent", "support"].includes(role))
         ? { require_mfa: true } : {}),
     };

@@ -1250,6 +1250,7 @@ test("Identity UI changes grant, revocation and suspension at next issuance; res
     user_id: user.id,
     product: "engineering-documents",
     roles: ["editor"],
+    require_mfa: true,
   });
   assert.equal((await decision("farmer-web")).status, 403);
   assert.equal(
@@ -1269,7 +1270,7 @@ test("Identity UI changes grant, revocation and suspension at next issuance; res
   assert.equal((await decision()).status, 403);
   assert.equal((await mutate(4, "grant", "active", "engineering-documents/editor")).status, 303);
   assert.equal((await mutate(5, "grant", "active", "internal-documents/viewer")).status, 303);
-  assert.deepEqual(await (await decision()).json(), {user_id:user.id,product:"internal-documents",roles:["viewer"]});
+  assert.deepEqual(await (await decision()).json(), {user_id:user.id,product:"internal-documents",roles:["viewer"],require_mfa:true});
   assert.equal((await mutate(6, "grant", "revoked", "internal-documents/viewer")).status, 303);
   assert.equal((await decision()).status, 403);
   assert.equal((await mutate(7, "status", "suspended", "")).status, 303);
@@ -3018,7 +3019,13 @@ test("explicit Portal and product administrator grants always require MFA", asyn
   grant("portal", "viewer");
   const viewer = await decide("portal");
   assert.equal(viewer.status, 200);
-  assert.equal((await viewer.json()).require_mfa, undefined, "non-admin viewer must not be promoted");
+  const staff = await viewer.json();
+  assert.deepEqual(staff.roles, ["viewer"], "non-admin viewer must not be promoted");
+  assert.equal(staff.require_mfa, true, "every staff sign-in to an internal tool requires MFA");
+  grant("ai", "user");
+  const customer = await decide("ai");
+  assert.equal(customer.status, 200);
+  assert.equal((await customer.json()).require_mfa, undefined, "a product user signs in without the staff factor");
   grant("portal", "administrator");
   grant("portal", "administrator", "revoked");
   assert.equal((await decide("portal")).status, 403, "revoked Portal grant must fail closed");
