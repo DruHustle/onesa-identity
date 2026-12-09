@@ -72,3 +72,16 @@ test("the hosted sign-in template refuses unknown products and unsafe text", asy
   assert.throws(() => loginTemplate({ clients: { [id]: { product: "pasofi", name: '"}}{%' } } }), /Unsafe header text/);
   assert.match(loginTemplate({ clients: { [id]: { product: "farmer" } } }), new RegExp('when "' + id + '" -%\\}\\{%- assign onesa_app = "farmer"'));
 });
+
+test("the focused field label stays readable on every hosted sign-in look", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { contrast, loginTemplate } = await import("../auth0/branding/template.js");
+  const looks = [...loginTemplate().matchAll(/--base-focus-color:(#[0-9A-F]{6});[^}]*--widget-background-color:(#[0-9A-F]{6})/gi)];
+  assert.ok(looks.length >= 10);
+  for (const [, focus, surface] of looks)
+    assert.ok(contrast(focus, surface) >= 4.5, focus + " on " + surface);
+  // Farmer's yellow focus ring would make its focused label nearly invisible on white.
+  assert.doesNotMatch(loginTemplate(), /--base-focus-color:#F6CB70/);
+  const theme = JSON.parse(readFileSync(new URL("../auth0/branding/theme.json", import.meta.url), "utf8"));
+  assert.ok(contrast(theme.colors.base_focus_color, theme.colors.widget_background) >= 4.5);
+});

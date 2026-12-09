@@ -8,7 +8,7 @@
     "input_border_weight": 1,
     "widget_corner_radius": 18,
     "widget_border_weight": 1,
-    "show_widget_shadow": false
+    "show_widget_shadow": true
   },
   "colors": {
     "primary_button": "#0B725E",
@@ -16,7 +16,7 @@
     "header": "#102B29",
     "body_text": "#172B4D",
     "links_focused_components": "#087F68",
-    "base_focus_color": "#00B894",
+    "base_focus_color": "#087F68",
     "input_background": "#FFFFFF",
     "input_filled_text": "#172B4D",
     "input_border": "#9AAEAA",
@@ -37,7 +37,7 @@
       "size": 100
     },
     "buttons_text": {
-      "bold": true,
+      "bold": false,
       "size": 100
     },
     "input_labels": {
@@ -45,7 +45,7 @@
       "size": 100
     },
     "links": {
-      "bold": false,
+      "bold": true,
       "size": 100
     },
     "subtitle": {
@@ -53,7 +53,7 @@
       "size": 100
     },
     "title": {
-      "bold": true,
+      "bold": false,
       "size": 150
     }
   },
