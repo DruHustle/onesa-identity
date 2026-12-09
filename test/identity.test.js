@@ -1250,6 +1250,7 @@ test("Identity UI changes grant, revocation and suspension at next issuance; res
     user_id: user.id,
     product: "engineering-documents",
     roles: ["editor"],
+    require_mfa: true,
   });
   assert.equal((await decision("farmer-web")).status, 403);
   assert.equal(
@@ -1269,7 +1270,7 @@ test("Identity UI changes grant, revocation and suspension at next issuance; res
   assert.equal((await decision()).status, 403);
   assert.equal((await mutate(4, "grant", "active", "engineering-documents/editor")).status, 303);
   assert.equal((await mutate(5, "grant", "active", "internal-documents/viewer")).status, 303);
-  assert.deepEqual(await (await decision()).json(), {user_id:user.id,product:"internal-documents",roles:["viewer"]});
+  assert.deepEqual(await (await decision()).json(), {user_id:user.id,product:"internal-documents",roles:["viewer"],require_mfa:true});
   assert.equal((await mutate(6, "grant", "revoked", "internal-documents/viewer")).status, 303);
   assert.equal((await decision()).status, 403);
   assert.equal((await mutate(7, "status", "suspended", "")).status, 303);
@@ -1620,6 +1621,68 @@ test("PasoFi staff can enroll during app sign-in and return without a browser re
   assert.equal((await service("finish", { state })).status, 200);
   assert.equal((await service("finish", { state })).status, 403);
   assert.ok(store.one("SELECT 1 FROM account_authenticators WHERE id=?", actor.id));
+});
+
+test("product administrators verify with Identity's authenticator; other roles cannot start it", async t => {
+  const audience = "https://api.drone.onesa.test";
+  const resources = new Map([[audience, { product: "drone", clients: ["drone-web"] }]]);
+  const { call, store, admin } = await fixture(t, { authenticatorKey: Buffer.alloc(32, 9), resources });
+  const actor = store.register(env.issuer, "oidc|drone-admin", "drone-admin@example.test");
+  store.change(admin.id, actor.id, actor.revision, { kind: "status", status: "active" });
+  store.change(admin.id, actor.id, actor.revision + 1, { kind: "grant", product: "drone", role: "operator", status: "active" });
+  const step = "/account/pasofi-authenticator";
+  const body = { subject: "oidc|drone-admin", clientId: "drone-web", audience, continuation: "state" };
+  const service = (phase, values) => call("/internal/pasofi-authenticator/" + phase, "POST",
+    JSON.stringify({ ...body, ...values }), { authorization: "Bearer " + env.policyKey });
+  assert.equal((await service("start", { allowEnrollment: true })).status, 403);
+  const current = store.one("SELECT revision FROM accounts WHERE id=?", actor.id).revision;
+  store.change(admin.id, actor.id, current, { kind: "grant", product: "drone", role: "administrator", status: "active" });
+  assert.equal((await service("start", { allowEnrollment: true, clientId: "other-web" })).status, 403);
+
+  // Without a fresh password the first authenticator is added in account security.
+  const late = (await (await service("start", { allowEnrollment: false })).json()).ticket;
+  const lateBound = await call(step + "?ticket=" + late + "&state=" + "late-state-from-auth0-0001");
+  const lateCookies = { cookie: lateBound.headers.getSetCookie()[0].split(";")[0], origin: env.origin };
+  const lateAnswer = await call(step, "GET", undefined, lateCookies);
+  assert.equal(lateAnswer.status, 403);
+  const latePage = await lateAnswer.text();
+  assert.match(latePage, /Set up your authenticator first/);
+  assert.match(latePage, /Administrator access to Onesa Drone needs a second factor/);
+  assert.ok(latePage.includes('href="/account#account-security"'));
+
+  const state = "drone-state-from-the-original-auth0-transaction";
+  const { ticket } = await (await service("start", { allowEnrollment: true })).json();
+  const begun = await call(step + "?ticket=" + ticket + "&state=" + state);
+  const cookies = { cookie: begun.headers.getSetCookie()[0].split(";")[0], origin: env.origin };
+  const html = await (await call(step, "GET", undefined, cookies)).text();
+  assert.match(html, /<title>Set up your authenticator for Onesa Drone<\/title>/);
+  assert.match(html, /Verify and continue to Onesa Drone/);
+  assert.doesNotMatch(html, /PasoFi/);
+  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7]+)</)[1];
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bits = Array.from(setupKey, char => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");
+  const raw = Buffer.from(bits.match(/[01]{8}/g).map(value => parseInt(value, 2)));
+  const csrf = html.match(/name="csrf" value="([^"]+)"/)[1];
+  const verified = await call(step, "POST", new URLSearchParams({ csrf, code: authenticatorCode(raw, Math.floor(Date.now() / 30000)) }).toString(), cookies);
+  assert.equal(verified.status, 200);
+  const returnPage = await verified.text();
+  assert.match(returnPage, /Continue to Onesa Drone<\/a>/);
+  const finished = await service("finish", { state });
+  assert.equal(finished.status, 200);
+  assert.ok(Number.isSafeInteger((await finished.json()).mfaTime));
+  assert.equal((await service("finish", { state })).status, 403);
+  assert.ok(store.one("SELECT 1 FROM account_authenticators WHERE id=?", actor.id));
+  assert.ok(store.all("SELECT detail FROM audit WHERE action='authenticator-enrolled' AND target=?", actor.id)
+    .some(row => JSON.parse(row.detail).product === "drone"));
+
+  // A revoked role cannot start or finish the authenticator step.
+  const second = "drone-state-before-the-role-was-revoked";
+  const pending = (await (await service("start", {})).json()).ticket;
+  await call(step + "?ticket=" + pending + "&state=" + second);
+  const revision = store.one("SELECT revision FROM accounts WHERE id=?", actor.id).revision;
+  store.change(admin.id, actor.id, revision, { kind: "grant", product: "drone", role: "administrator", status: "revoked" });
+  assert.equal((await service("start", {})).status, 403);
+  assert.equal((await service("finish", { state: second })).status, 403);
 });
 
 test("Portal administrator has no Identity access; stale MFA and forged form denied", async (t) => {
@@ -2956,7 +3019,13 @@ test("explicit Portal and product administrator grants always require MFA", asyn
   grant("portal", "viewer");
   const viewer = await decide("portal");
   assert.equal(viewer.status, 200);
-  assert.equal((await viewer.json()).require_mfa, undefined, "non-admin viewer must not be promoted");
+  const staff = await viewer.json();
+  assert.deepEqual(staff.roles, ["viewer"], "non-admin viewer must not be promoted");
+  assert.equal(staff.require_mfa, true, "every staff sign-in to an internal tool requires MFA");
+  grant("ai", "user");
+  const customer = await decide("ai");
+  assert.equal(customer.status, 200);
+  assert.equal((await customer.json()).require_mfa, undefined, "a product user signs in without the staff factor");
   grant("portal", "administrator");
   grant("portal", "administrator", "revoked");
   assert.equal((await decide("portal")).status, 403, "revoked Portal grant must fail closed");

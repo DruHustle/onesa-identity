@@ -187,6 +187,54 @@ test("interactive PasoFi staff sign-in requires the one-use Authenticator contin
   assert.equal(redirects.length, 2);
 });
 
+test("every product administrator verifies with Identity's authenticator during sign-in", async t => {
+  const ticket = "B".repeat(43), state = "original-provider-state-b";
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const location = new URL(url);
+    const body = JSON.parse(options.body);
+    calls.push(location.pathname);
+    if (location.pathname === "/internal/decision")
+      return Response.json({ ...decision, product: "factory", roles: ["administrator"], require_mfa: true });
+    assert.equal(body.audience, "https://api.portal.onesa.test");
+    if (location.pathname.endsWith("/start")) return Response.json({ ticket });
+    return body.state === state ? Response.json({ mfaTime: Math.floor(Date.now() / 1000) }) : new Response(null, { status: 403 });
+  });
+  const f = fixture();
+  Object.assign(f.transaction, { acr_values: [], prompt: [] });
+  f.event.authentication.methods = [{ name: "pwd", timestamp: new Date().toISOString() }];
+  const redirects = [];
+  f.api.redirect = { canRedirect: () => true, sendUserTo: (url, params) => redirects.push([url, params]) };
+  await policy.onExecutePostLogin(f.event, f.api);
+  assert.deepEqual(redirects, [["https://identity.onesa.test/account/pasofi-authenticator", { query: { ticket } }]]);
+  assert.deepEqual(f.claims, {});
+  f.event.request.query = { state };
+  await policy.onContinuePostLogin(f.event, f.api);
+  assert.deepEqual(f.denials, []);
+  assert.deepEqual(f.claims[ns + "products"], ["factory"]);
+  assert.deepEqual(f.claims[ns + "roles"], ["administrator"]);
+  assert.ok(Number.isSafeInteger(f.claims[ns + "mfa_time"]));
+  assert.equal(f.claims[ns + "platform_administrator"], undefined);
+  // A refresh cannot show the authenticator, so an administrator signs in again.
+  const renewal = fixture();
+  Object.assign(renewal.transaction, { protocol: "oauth2-refresh-token", acr_values: [], prompt: [] });
+  renewal.event.authentication.methods = [{ name: "pwd", timestamp: new Date(Date.now() - 600000).toISOString() }];
+  renewal.api.redirect = f.api.redirect;
+  await policy.onExecutePostLogin(renewal.event, renewal.api);
+  assert.equal(renewal.denials.length, 1);
+  assert.deepEqual(renewal.claims, {});
+  assert.equal(redirects.length, 1);
+  // A role without require_mfa signs in without the authenticator.
+  t.mock.method(globalThis, "fetch", async () => Response.json({ ...decision, product: "factory", roles: ["user"] }));
+  const user = fixture();
+  Object.assign(user.transaction, { acr_values: [], prompt: [] });
+  user.event.authentication.methods = [];
+  user.api.redirect = f.api.redirect;
+  await policy.onExecutePostLogin(user.event, user.api);
+  assert.deepEqual(user.claims[ns + "roles"], ["user"]);
+  assert.equal(redirects.length, 1);
+});
+
 test("operation requires the browser code flow, reauthentication, nonce, and existing enrollment", async () => {
   for (const modify of [
     f => { f.transaction.protocol = "oauth2-password"; },
