@@ -148,6 +148,12 @@ export function openStore(path, { existingOnly = false } = {}) {
     CREATE TABLE IF NOT EXISTS registration_resumes(hash TEXT NOT NULL, state TEXT PRIMARY KEY, destination TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS registration_resume_browser ON registration_resumes(hash);
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, id TEXT NOT NULL REFERENCES accounts, csrf TEXT NOT NULL, expires INTEGER NOT NULL, mfa_at INTEGER NOT NULL);
+    -- A password entered again in this browser session (for example before
+    -- deleting the account), for people without an authenticator.
+    CREATE TABLE IF NOT EXISTS recent_sign_ins(
+      session_hash TEXT PRIMARY KEY REFERENCES sessions ON DELETE CASCADE,
+      signed_in_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS account_authenticators(
       id TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
       ciphertext TEXT NOT NULL, last_counter INTEGER NOT NULL, enrolled_at INTEGER NOT NULL
@@ -208,6 +214,10 @@ export function openStore(path, { existingOnly = false } = {}) {
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN enrollment TEXT");
     for (const column of ["product", "purpose", "nonce"])
       if (!columns.has(column)) db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN " + column + " TEXT");
+    const deletion = new Set(all("PRAGMA table_info(account_deletion_requests)").map(row => row.name));
+    for (const column of ["reference", "method"])
+      if (!deletion.has(column)) db.exec("ALTER TABLE account_deletion_requests ADD COLUMN " + column + " TEXT");
+    if (!deletion.has("completed_at")) db.exec("ALTER TABLE account_deletion_requests ADD COLUMN completed_at INTEGER");
   });
 
   // Upgrade existing audit tables atomically. A partially present chain is
@@ -566,21 +576,30 @@ export function openStore(path, { existingOnly = false } = {}) {
   // A requested closure immediately removes central access, while each
   // independently owned product and the credential provider must acknowledge
   // its own cleanup before anyone can call the process complete.
+  // A short reference people can quote, without the ambiguous 0/O and 1/I.
+  const referenceAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const deletionReference = () => "DEL-" + Array.from(randomBytes(8),
+    (byte, index) => (index === 4 ? "-" : "") + referenceAlphabet[byte % referenceAlphabet.length]).join("");
+  const legacyReference = id => "DEL-" + id.replaceAll("-", "").slice(0, 8).toUpperCase();
   const deletionTargets = [
     "auth0", "portal", "internal-documents", "pasofi", "security",
     "farmer", "logistics", "factory", "mobile", "ai", "drone", "robot",
   ];
-  function requestDeletion(id) {
+  function requestDeletion(id, method = "authenticator") {
+    check(["authenticator", "password"].includes(method), "Invalid verification method");
     return atomic(() => {
-      const existing = one("SELECT requested_at,status FROM account_deletion_requests WHERE id=?", id);
-      if (existing) return { requestedAt: existing.requested_at, status: existing.status, repeated: true };
+      const existing = one("SELECT requested_at,status,reference FROM account_deletion_requests WHERE id=?", id);
+      if (existing) return { requestedAt: existing.requested_at, status: existing.status,
+        reference: existing.reference ?? legacyReference(id), repeated: true };
       const account = one("SELECT status FROM accounts WHERE id=?", id);
       check(account && ["active", "pending"].includes(account.status), "Account unavailable");
       // Losing the only governance administrator would prevent independent
       // reviews and reconciliation of the deletion request.
       check(activeGrant(id, "identity")?.role !== "administrator", "Transfer Identity administration before requesting closure");
       const now = Date.now();
-      run("INSERT INTO account_deletion_requests VALUES(?,?,'requested')", id, now);
+      const reference = deletionReference();
+      run("INSERT INTO account_deletion_requests(id,requested_at,status,reference,method) VALUES(?,?,'requested',?,?)",
+        id, now, reference, method);
       for (const target of deletionTargets)
         run("INSERT INTO account_deletion_outbox VALUES(?,?,'pending',NULL,?)", id, target, now);
       for (const [tier, status] of registrations(db, id)) {
@@ -596,8 +615,78 @@ export function openStore(path, { existingOnly = false } = {}) {
       run("UPDATE grants SET status='revoked' WHERE id=? AND status IN ('active','pending')", id);
       run("UPDATE accounts SET status='suspended',revision=revision+1 WHERE id=?", id);
       run("DELETE FROM sessions WHERE id=?", id);
-      audit(id, "request-account-deletion", id, { downstream: deletionTargets.length });
-      return { requestedAt: now, status: "requested", repeated: false };
+      audit(id, "request-account-deletion", id, { downstream: deletionTargets.length, reference, method });
+      return { requestedAt: now, status: "requested", reference, repeated: false };
+    });
+  }
+  // Requests still being worked through, oldest first, with each target's step.
+  function deletionQueue() {
+    return all(`SELECT r.id,r.requested_at,r.reference,r.method,a.email,a.revision
+      FROM account_deletion_requests r JOIN accounts a USING(id)
+      WHERE r.status='requested' ORDER BY r.requested_at`).map(request => ({
+      ...request,
+      reference: request.reference ?? legacyReference(request.id),
+      steps: all("SELECT target,status,receipt,updated_at FROM account_deletion_outbox WHERE id=?", request.id)
+        .sort((a, b) => deletionTargets.indexOf(a.target) - deletionTargets.indexOf(b.target)),
+    }));
+  }
+  // An administrator records the outcome of one product's (or Auth0's) cleanup.
+  function deletionStep(actor, id, target, status, receipt = "") {
+    check(deletionTargets.includes(target), "Unknown deletion step");
+    check(["completed", "failed"].includes(status), "Invalid deletion step status");
+    const note = String(receipt ?? "").trim().slice(0, 500);
+    return atomic(() => {
+      check(one("SELECT 1 FROM account_deletion_requests WHERE id=? AND status='requested'", id),
+        "This deletion request is already finished or doesn't exist");
+      const step = one("SELECT status FROM account_deletion_outbox WHERE id=? AND target=?", id, target);
+      check(step && step.status !== "completed", "This step is already done");
+      run("UPDATE account_deletion_outbox SET status=?,receipt=?,updated_at=? WHERE id=? AND target=?",
+        status, note || null, Date.now(), id, target);
+      audit(actor, "account-deletion-step", id, { target, status, ...(note ? { receipt: note } : {}) });
+    });
+  }
+  // Once every product and Auth0 have confirmed their cleanup, remove what
+  // Identity itself holds about the person. The account id stays as a
+  // pseudonymous anchor so the append-only audit chain remains verifiable.
+  function finishDeletion(actor, id) {
+    return atomic(() => {
+      const request = one("SELECT reference FROM account_deletion_requests WHERE id=? AND status='requested'", id);
+      check(request, "This deletion request is already finished or doesn't exist");
+      check(!one("SELECT 1 FROM account_deletion_outbox WHERE id=? AND status<>'completed'", id),
+        "Every step must be done before the deletion can be finished");
+      const account = one("SELECT email FROM accounts WHERE id=?", id);
+      const now = Date.now();
+      run("DELETE FROM sessions WHERE id=?", id);
+      run("DELETE FROM pasofi_authenticator_flows WHERE id=?", id);
+      run("DELETE FROM staff_factor_sessions WHERE id=?", id);
+      run("DELETE FROM account_authenticator_limits WHERE id=?", id);
+      run("DELETE FROM account_authenticators WHERE id=?", id);
+      run("DELETE FROM recovery_limit WHERE id=?", id);
+      run("DELETE FROM links WHERE id=?", id);
+      run("DELETE FROM invites WHERE email=? COLLATE NOCASE", account.email);
+      run("UPDATE product_administrators SET status='revoked',revision=revision+1 WHERE id=? AND status='active'", id);
+      run("UPDATE grants SET status='revoked' WHERE id=? AND status IN ('active','pending')", id);
+      run("UPDATE accounts SET email=?,status='suspended',revision=revision+1 WHERE id=?",
+        "deleted-" + id + "@deleted.invalid", id);
+      run("UPDATE account_deletion_requests SET status='reconciled',completed_at=? WHERE id=?", now, id);
+      audit(actor, "complete-account-deletion", id, { reference: request.reference ?? legacyReference(id) });
+    });
+  }
+  // Someone who lost their phone sets up a new authenticator at their next
+  // sign-in. Another administrator does this after confirming who they are.
+  function resetAuthenticator(actor, id, revision) {
+    check(actor !== id, "Another administrator must reset your own authenticator");
+    return atomic(() => {
+      const account = one("SELECT revision FROM accounts WHERE id=?", id);
+      check(account && account.revision === revision, "Account changed; reload before editing");
+      check(one("SELECT 1 FROM account_authenticators WHERE id=?", id), "This account has no authenticator to reset");
+      run("DELETE FROM account_authenticators WHERE id=?", id);
+      run("DELETE FROM account_authenticator_limits WHERE id=?", id);
+      run("DELETE FROM staff_factor_sessions WHERE id=?", id);
+      run("DELETE FROM pasofi_authenticator_flows WHERE id=?", id);
+      run("DELETE FROM sessions WHERE id=?", id);
+      run("UPDATE accounts SET revision=revision+1 WHERE id=?", id);
+      audit(actor, "authenticator-reset", id, {});
     });
   }
   function change(actor, id, revision, operation, scopeProduct = null) {
@@ -820,6 +909,11 @@ export function openStore(path, { existingOnly = false } = {}) {
     requestAccess,
     requestRegistration,
     requestDeletion,
+    deletionQueue,
+    deletionStep,
+    finishDeletion,
+    deletionTargets,
+    resetAuthenticator,
     invite,
     change,
   };
