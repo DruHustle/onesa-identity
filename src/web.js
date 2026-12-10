@@ -1,6 +1,6 @@
 import * as oidc from "openid-client";
 import qrcode from "qrcode-generator";
-import { infrastructureEntry, isRegistrationEntry, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
+import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { accountAuthenticator, validAuthSession } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
@@ -159,6 +159,27 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .primary { display: inline-flex; align-items: center; background: var(--accent); border-color: var(--accent); color: var(--on-accent); text-decoration: none; }
       .primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
       :is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+      .next { margin: 1.25rem 0 1rem; }
+      .actions + p { margin-top: 1.25rem; }
+      .notice, .alert { padding: .75rem 1rem; border-radius: 10px; border: 1px solid var(--line); background: var(--tint); }
+      .alert { border-color: #CBA6AB; background: #FFF3F4; color: #6E1F28; }
+      .hint { margin: .5rem 0 0; font-size: .9375rem; }
+      .status-list { display: grid; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+      .status-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+      .status-none { background: #EEF1F4; color: #3E4C5C; }
+      .security-item + .security-item { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+      .security-item h3 { margin: 0 0 .4rem; font-size: 1rem; color: var(--heading); }
+      .security-item p { margin-bottom: .5rem; }
+      .text-action, .open-product, .actions > a:not(.primary), .help > summary { display: inline-flex; align-items: center; min-height: 44px; }
+      .authenticator-setup { display: grid; gap: 1rem; margin: 0 0 1.5rem; padding-left: 1.25rem; }
+      .authenticator-setup li { padding-left: .25rem; }
+      .authenticator-setup li > strong { display: block; color: var(--heading); }
+      .setup-options { display: flex; flex-direction: column; gap: .75rem; margin-top: .6rem; }
+      .setup-phone, .setup-scan { display: grid; gap: .4rem; justify-items: start; }
+      .setup-key { display: inline-block; padding: .4rem .6rem; border-radius: 8px; background: var(--soft); border: 1px solid var(--line); font-size: 1.0625rem; letter-spacing: .06em; word-spacing: .25em; user-select: all; }
+      @media (hover: hover) and (pointer: fine) { .setup-options { flex-direction: column-reverse; } }
+      .help { margin-top: 1.25rem; }
+      .help > summary { cursor: pointer; color: var(--link); }
       .fallback { visibility: hidden; animation: reveal-fallback 0s 10s forwards; }
       @keyframes reveal-fallback { to { visibility: visible; } }
     
@@ -176,24 +197,35 @@ const page = (title, body, status = 200, wide = false, administration = false, r
     <main${wide ? ' class="wide"' : ""}><h1>${esc(title)}</h1>${body}${brand.product ? '<p class="brand-via">Secured by your Onesa account.</p>' : ""}</main></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } },
   );
+// Customers have no "Onesa administrator" to ask. Point them to the support
+// that runs their product: PasoFi has its own line, everyone else writes to Onesa.
+const supportLine = (brand = currentBrand()) => brand.product === "pasofi"
+  ? "PasoFi support: WhatsApp or call +263 715 092 221."
+  : 'Onesa support: <a href="mailto:info@onesa.eu">info@onesa.eu</a>.';
+const nextStep = (href, label) => '<p class="next"><a class="primary" href="' + esc(href) + '">' + esc(label) + "</a></p>";
+const stepExpired = (status = 400) => page("Sign-in took too long",
+  "<p>For your security, this step only lasts a few minutes. Go back to the app or website you were signing in to and start again.</p>" +
+  '<p class="muted"><a href="/account">Open your Onesa account</a></p>', status);
 const failureReference = () => randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
 const logSignInFailure = (reference, stage, errorClass = "Error") => {
   const safeClass = typeof errorClass === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(errorClass) ? errorClass : "Error";
   console.error(JSON.stringify({ event: "identity_sign_in_failed", reference, stage, errorClass: safeClass }));
 };
 const verificationPage = (destination, env, outcome) => {
-  const continueLink = '<a href="' + esc(verificationRetryPath(destination, env.origin)) + '">Continue sign-in</a>';
-  const resendLink = '<a class="primary" href="' + esc(verificationRetryPath(destination, env.origin, "resend")) + '">Resend verification email</a>';
+  const resend = outcome === "required" || outcome === "unavailable";
+  const continueLink = '<a' + (env.verification && resend ? "" : ' class="primary"') + ' href="' +
+    esc(verificationRetryPath(destination, env.origin)) + '">I have confirmed my email</a>';
+  const resendLink = '<a class="primary" href="' + esc(verificationRetryPath(destination, env.origin, "resend")) + '">Send the email again</a>';
   const copy = {
-    required: ["Verify your email", "Open the verification email from Onesa Identity, then continue sign-in.", 403],
-    accepted: ["Check your inbox", "The email provider accepted the request for a new verification email. Open it to verify your address, then continue sign-in.", 403],
-    limited: ["Verification email already requested", "Check your inbox and spam folder. Wait ten minutes before requesting another email.", 429],
-    unavailable: ["Verification email unavailable", "Onesa could not confirm the email request. Try again later or contact your Onesa administrator.", 503],
+    required: ["Confirm your email", "We sent a confirmation link to your email address. Open it, then come back here and continue.", 403],
+    accepted: ["Check your inbox", "We sent a new confirmation email. Open the link in it, then come back here and continue.", 403],
+    limited: ["Email already sent", "Check your inbox and spam folder for the confirmation email. You can ask for another one in ten minutes.", 429],
+    unavailable: ["Email not sent", "We couldn't send the confirmation email just now. Try again in a few minutes.", 503],
   };
   const [heading, text, status] = copy[outcome];
   const help = env.verification
-    ? '<div class="actions">' + (outcome === "required" || outcome === "unavailable" ? resendLink : "") + continueLink + '</div>'
-    : '<p>If the email did not arrive, ask your Onesa administrator to resend it.</p>' + continueLink;
+    ? '<div class="actions">' + (resend ? resendLink : "") + continueLink + '</div>'
+    : '<div class="actions">' + continueLink + '</div><p class="muted">No email after a few minutes? Check your spam folder. ' + supportLine() + "</p>";
   return page(heading, '<p>' + text + '</p>' + help, status);
 };
 const verificationOutcomes = new Map([
@@ -206,32 +238,35 @@ const signInFailure = (code, description, destination, env) => {
   const outcome = code === "access_denied" && verificationOutcomes.get(description);
   if (outcome) return verificationPage(destination, env, outcome);
   const origin = env.origin;
-  const retry = '<a href="' + esc(retryPath(destination, origin)) + '">Try sign-in again</a>';
+  const retry = nextStep(retryPath(destination, origin), "Sign in again");
   const messages = {
-    access_denied: ["Access not approved", "Onesa could not approve access for this sign-in. Check that your email is verified, your account is active, and the required product role has been assigned. If you believe this is a mistake, contact your Onesa administrator.", 403],
-    login_required: ["Sign-in session expired", "Your sign-in session expired before it could finish. Start again from the product you were trying to access.", 401],
-    interaction_required: ["Sign-in needs another step", "The sign-in flow needs you to complete an additional step. Start again and finish any verification or multi-factor prompt.", 401],
-    consent_required: ["Authorization needs to be renewed", "Onesa needs you to restart sign-in so it can renew the authorization for this application.", 401],
-    temporarily_unavailable: ["Sign-in service temporarily unavailable", "The identity provider is temporarily unable to complete sign-in. Wait a moment, then retry.", 503],
-    server_error: ["Sign-in service error", "The identity provider could not complete the request. Retry in a moment. If it keeps happening, contact Onesa support.", 502],
-    invalid_request: ["Sign-in request could not be validated", "The sign-in request is incomplete or expired. Return to the product and start sign-in again.", 400],
-    invalid_grant: ["Sign-in could not be completed", "The authorization code expired or was already used. Start a fresh sign-in from the product.", 400],
-    mfa_required: ["Multi-factor authentication required", "Complete the multi-factor prompt to continue. If no prompt appears, restart sign-in and try again.", 403],
-    mfa_enrollment_needed: ["Authenticator setup required", "Set up the required authenticator for your account, then retry sign-in.", 403],
-    account_disabled: ["Account disabled", "This account is disabled. Contact your Onesa administrator if you believe this is a mistake.", 403],
+    access_denied: ["Access not approved", "Your Onesa account can't be used for this yet. It may still be waiting for approval, or its access was changed.", 403],
+    login_required: ["Sign-in timed out", "Your sign-in took too long to finish. Start again; it only takes a moment.", 401],
+    interaction_required: ["One more step needed", "Sign-in needs you to finish a step, such as confirming your email or entering a code. Start again and complete each step.", 401],
+    consent_required: ["Sign in again", "Please sign in again to continue.", 401],
+    temporarily_unavailable: ["Sign-in is temporarily unavailable", "Onesa sign-in is busy or being updated. Wait a minute, then try again.", 503],
+    server_error: ["Sign-in didn't work", "Something went wrong on our side. Wait a minute, then try again.", 502],
+    invalid_request: ["Sign-in link expired", "This sign-in link is incomplete or has expired. Start again.", 400],
+    invalid_grant: ["Sign-in link already used", "This sign-in link has expired or was already used. Start a fresh sign-in.", 400],
+    mfa_required: ["Enter your authenticator code", "Sign-in needs a code from your authenticator app. Start again and enter the code when asked.", 403],
+    mfa_enrollment_needed: ["Set up your authenticator first", "Add an authenticator app to your Onesa account, then sign in again.", 403],
+    account_disabled: ["Account disabled", "This account can't be used right now.", 403],
   };
   const known = Object.hasOwn(messages, code) ? messages[code] : null;
   if (known) {
-    let detail = "";
+    let [heading, text] = known;
     if (code === "access_denied" && /could not verify a fresh second factor/i.test(description || ""))
-      detail = "Onesa could not verify a recent multi-factor check. Sign in again and complete the authenticator prompt.";
+      [heading, text] = ["Enter your authenticator code", "Sign-in needs a fresh code from your authenticator app. Sign in again and enter the code when asked."];
     else if (code === "access_denied" && /access is temporarily unavailable|access is unavailable for this application/i.test(description || ""))
-      detail = "Onesa access policy is unavailable right now. Wait a moment and retry.";
-    return page(known[0], esc(detail || known[1]) + " " + retry, known[2]);
+      [heading, text] = ["Sign-in is temporarily unavailable", "Onesa couldn't check your access just now. Wait a minute, then try again."];
+    const help = ["access_denied", "account_disabled", "server_error"].includes(code)
+      ? '<p class="muted">If this keeps happening or seems wrong, contact us. ' + supportLine() + "</p>" : "";
+    return page(heading, "<p>" + esc(text) + "</p>" + retry + help, known[2]);
   }
   const reference = failureReference();
   logSignInFailure(reference, "provider_callback", "UnrecognizedOAuthError");
-  return page("Sign-in could not be completed", "Onesa received an unexpected sign-in response. Retry from the product. If it happens again, contact support and provide reference <strong>" + reference + "</strong>. " + retry, 502);
+  return page("Sign-in didn't work", "<p>Something unexpected happened during sign-in. Try again.</p>" + retry +
+    '<p class="muted">If it happens again, contact us and mention reference <strong>' + reference + "</strong>. " + supportLine() + "</p>", 502);
 };
 const redirect = (url, cookies = []) => {
   const headers = new Headers({ location: url });
@@ -327,16 +362,30 @@ function factorVerification(title, destination, message, status = 403) {
 function authenticatorSetup(email, key) {
   if (!key) return "";
   const account = encodeURIComponent(email.replaceAll(":", " "));
+  const link = "otpauth://totp/Onesa:" + account + "?secret=" + key + "&issuer=Onesa";
   const qr = qrcode(0, "M");
-  qr.addData("otpauth://totp/Onesa:" + account + "?secret=" + key + "&issuer=Onesa");
+  qr.addData(link);
   qr.make();
-  return '<div class="authenticator-setup">' +
-    '<p>Open your authenticator app, add an account, and scan this QR code. Then enter the six-digit code it shows.</p>' +
-    '<img class="authenticator-qr" src="' + qr.createDataURL(5) + '" alt="Onesa authenticator setup QR code">' +
-    '<details class="authenticator-manual"><summary>Enter a setup key instead</summary>' +
-    '<p>Add a time-based account called Onesa using this key.</p>' +
-    '<p><code aria-label="Authenticator setup key">' + esc(key) + '</code></p></details></div>';
+  // People often set this up on the phone that holds the authenticator app,
+  // where a QR code can't be scanned: offer the app link and a readable key.
+  return '<ol class="authenticator-setup">' +
+    '<li><strong>Get an authenticator app</strong> if you don\'t have one, for example Google Authenticator, Microsoft Authenticator or 1Password.</li>' +
+    '<li><strong>Add your Onesa account to the app.</strong>' +
+    '<span class="setup-options"><span class="setup-phone">On this phone: <a class="primary" href="' + esc(link) + '">Add to authenticator app</a></span>' +
+    '<span class="setup-scan">On another device: scan this code.' +
+    '<img class="authenticator-qr" src="' + qr.createDataURL(5) + '" alt="QR code for adding Onesa to an authenticator app"></span></span>' +
+    '<details class="authenticator-manual"><summary>Type a setup key instead</summary>' +
+    '<p>In the app, choose to enter a key, name the account Onesa, and type:</p>' +
+    '<p><code class="setup-key" aria-label="Authenticator setup key">' + esc(key.match(/.{1,4}/g).join(" ")) + '</code></p></details></li>' +
+    '<li><strong>Enter the 6-digit code</strong> the app now shows for Onesa.</li></ol>';
 }
+// A person whose phone is lost has no other way in; say who can help.
+const lostAuthenticator = (brand = currentBrand()) =>
+  '<details class="help"><summary>Lost your phone or authenticator app?</summary><p>' +
+  (brand.product === "pasofi"
+    ? "Ask a PasoFi administrator or PasoFi support (WhatsApp or call +263 715 092 221) to reset it."
+    : 'Write to <a href="mailto:info@onesa.eu">info@onesa.eu</a> from your account\'s email address.') +
+  " Once we've confirmed it's you, your authenticator is reset and you add a new one at your next sign-in.</p></details>";
 async function sendVerificationEmail(verification, subject, accountClient) {
   const options = {
     method: "POST",
@@ -413,6 +462,10 @@ export function createApp(store, env, client = authClient(env)) {
   const sessionLookup = `SELECT s.*,a.email,a.status AS state FROM sessions s JOIN accounts a USING(id)
     WHERE hash=? AND expires>? AND a.status IN ('active','pending')`;
   const returns = env.registrationReturns ?? new Map();
+  // "Open <product>" goes to the product itself; deployments without a
+  // launch registry keep their reviewed return URL.
+  const launchLink = (product, tier) => env.productLinks?.get(launchKey(product, tier)) ??
+    returns.get(returnKey(product, "web", tier));
   // Resolve current grants without enrollment or any other registration write.
   // The same precedence governs issuance and a Farmer factor's start/finish.
   function currentProductDecision(actor, resource) {
@@ -465,7 +518,8 @@ export function createApp(store, env, client = authClient(env)) {
       store.run("DELETE FROM sessions WHERE hash=?", sessionHash);
       store.run("DELETE FROM registration_resumes WHERE hash=?", digest(readCookie(req, "registration")));
     });
-    const expiredCookies = [cookie("session", "", 0), cookie("registration", "", 0)];
+    // The signed-out page confirms the sign-out once, also after the provider round trip.
+    const expiredCookies = [cookie("session", "", 0), cookie("registration", "", 0), cookie("signed-out", "1", 300)];
     if (!env.auth0LogoutEnabled) return redirect("/account", expiredCookies);
     const provider = new URL("oidc/logout", env.issuer);
     provider.search = new URLSearchParams({
@@ -474,7 +528,7 @@ export function createApp(store, env, client = authClient(env)) {
     });
     // Complete the same-origin form before navigating to the provider.
     const handoff = page("Signing out",
-      '<a class="primary" href="' + esc(provider.href) + '">Continue signing out</a>',
+      '<p role="status">Finishing sign-out…</p><p class="fallback"><a class="primary" href="' + esc(provider.href) + '">Continue signing out</a></p>',
       200, false, false, provider.href);
     for (const expired of expiredCookies) handoff.headers.append("set-cookie", expired);
     handoff.headers.set("referrer-policy", "no-referrer");
@@ -536,17 +590,17 @@ export function createApp(store, env, client = authClient(env)) {
       const states = [];
       if (decision && (!administrator || !["administrator", "owner"].includes(decision.role))) {
         const status = decision.status === "active" && session.state === "pending" ? "pending" : decision.status;
-        const copy = status === "active" ? "Approved · " + decision.role :
+        const copy = status === "active" ? "Approved · " + adminLabel(decision.role) :
           status === decision.status ? accessLabels[status] : "Waiting for account approval";
         states.push(pill(status, copy));
       }
       if (request) states.push(request === "active" && session.state === "pending"
         ? pill("pending", "Administrator access waiting for account approval")
         : pill(request, administratorLabels[request]));
-      const destination = returns.get(returnKey(product, "web", administrator ? "admin" : "user"));
+      const destination = launchLink(product, administrator ? "admin" : "user");
       const open = connected && session.state === "active" && destination &&
         (administrator || decision?.status === "active")
-        ? '<a href="' + esc(destination) + '">Open ' + esc(intranet.get(product) || name) + '</a>' : "";
+        ? '<a class="open-product" href="' + esc(destination) + '">Open ' + esc(intranet.get(product) || name) + '</a>' : "";
       const summary = '<strong>' + esc(label) + '</strong>' +
         '<div class="product-states">' + states.join("") + "</div>" + open;
       if (intranet.has(product)) intranetAreas.push('<div class="intranet-area" id="access-' + esc(product) + '">' + summary + '</div>');
@@ -555,10 +609,12 @@ export function createApp(store, env, client = authClient(env)) {
     if (intranetAreas.length) rows.unshift('<li id="access-intranet"><strong>' + intranetName +
       '</strong><div class="intranet-areas">' + intranetAreas.join("") + '</div></li>');
     const accountAccess = '<section class="account-panel" aria-labelledby="product-access"><h2 id="product-access">Product access</h2>' +
-      (rows.length ? '<ul class="products">' + rows.join("") + '</ul>' : '<p>No product access requests yet.</p>') +
+      (rows.length ? '<ul class="products">' + rows.join("") + '</ul>'
+        : "<p>You don't use any Onesa products with this account yet. Ask for access below, or sign up from a product's own website or app.</p>") +
       (additionalAccess.length ? post("/account/access", session.csrf, '<div class="actions">' +
-        productSelect("Additional product", additionalAccess) + "<button>Request access</button></div>") : "") +
-      (tiers.size ? '<details><summary>Earlier Onesa registration requests</summary>' +
+        productSelect("Ask for access to another product", additionalAccess) + "<button>Request access</button></div>" +
+        '<p class="muted hint">An administrator reviews each request. The result appears here.</p>') : "") +
+      (tiers.size ? '<details><summary>Earlier sign-up requests</summary>' +
         [...tiers].map(([tier, status]) => "<p>" + (tier === "admin" ? "Administrator" : "User") + " · " +
           esc(accessLabels[status]) + "</p>").join("") + "</details>" : "") + "</section>";
     return accountAccess;
@@ -569,7 +625,7 @@ export function createApp(store, env, client = authClient(env)) {
       method = req.method;
     // Registration and access pages name their product in the address.
     useBrand(url.searchParams.get("product") === "internal-documents" ? "intranet" : url.searchParams.get("product"));
-    if (url.origin !== env.origin) return page("Unknown origin", "", 400);
+    if (url.origin !== env.origin) return page("Wrong address", "<p>This address isn't part of your Onesa account.</p>" + nextStep(env.origin + "/account", "Open your Onesa account"), 400);
     if (p === "/health" && method === "GET")
       return Response.json({ status: "ok" });
     if (!store.currentFile())
@@ -640,7 +696,8 @@ export function createApp(store, env, client = authClient(env)) {
       return Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) });
     }
     if (p === pasoFiFactorPath && ["GET", "POST"].includes(method)) {
-      if (!authenticator) return page("Authenticator unavailable", '<a href="/account">Open account settings</a>', 503);
+      if (!authenticator) return page("Authenticator check unavailable", "<p>The authenticator check isn't available right now. Wait a minute, then sign in again.</p>" +
+        nextStep("/account", "Open your Onesa account"), 503);
       const now = Date.now();
       if (method === "GET" && url.searchParams.has("ticket")) {
         const ticket = url.searchParams.get("ticket");
@@ -650,11 +707,11 @@ export function createApp(store, env, client = authClient(env)) {
           const browser = authenticator.bindPasoFi(ticket, state, now);
           if (browser) return redirect(pasoFiFactorPath, [cookie("pasofi-authenticator", browser, 300)]);
         }
-        return page("Sign-in expired", "<p>Return to the app where you started and sign in again.</p>", 400);
+        return stepExpired();
       }
       const browser = readCookie(req, "pasofi-authenticator");
       const flow = authenticator.showPasoFi(browser, now);
-      if (!flow) return page("Sign-in expired", "<p>Return to the app where you started and sign in again.</p>", 400);
+      if (!flow) return stepExpired();
       const product = flow.product ?? env.resources.get(flow.audience)?.product;
       useBrand(product);
       const isPasoFi = product === "pasofi";
@@ -665,21 +722,20 @@ export function createApp(store, env, client = authClient(env)) {
         // A first authenticator is added only right after a password. Account
         // security adds it for a sign-in that reused a session or another login.
         if (!isPasoFi) return page("Set up your authenticator first",
-          "<p>Administrator access to " + esc(productName) + " needs a second factor. Set up your authenticator in " +
-          "account settings, then sign in to " + esc(productName) + " again.</p>" +
-          '<a class="primary" href="/account#account-security">Open account security</a>', 403);
+          "<p>Signing in to " + esc(productName) + " needs an authenticator app. Add one in your Onesa account, then sign in to " +
+          esc(productName) + " again.</p>" + nextStep("/login?return=%2Faccount%23account-security", "Add an authenticator app"), 403);
         if (flow.continuation === "state") return page("Start a fresh PasoFi sign-in",
           '<p>Confirm your sign-in from PasoFi before adding an authenticator.</p><a class="primary" href="https://pasofi.mobile.onesa.eu/#staff">Return to PasoFi Staff</a>', 403);
         return page("Set up your authenticator first",
-          '<p>Set up your authenticator in account settings with the same account you use for PasoFi Staff.</p><a class="primary" href="/account#account-security">Open account security</a>', 403);
+          "<p>PasoFi Staff needs an authenticator app. Add one in your Onesa account (the same account you use for PasoFi Staff), then sign in again.</p>" +
+          nextStep("/login?return=%2Faccount%23account-security", "Add an authenticator app"), 403);
       }
       let feedback = "";
       if (method === "POST") {
         const input = new URLSearchParams(await req.text());
         if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), flow.csrf))
-          return page("Verification request expired", isPasoFi
-            ? '<a href="https://pasofi.mobile.onesa.eu/#staff">Return to PasoFi Staff</a>'
-            : "<p>Return to the app where you started and sign in again.</p>", 403);
+          return isPasoFi ? page("Sign-in took too long", "<p>For your security, this step only lasts a few minutes. Sign in to PasoFi Staff again.</p>" +
+            nextStep("https://pasofi.mobile.onesa.eu/#staff", "Back to PasoFi Staff"), 403) : stepExpired(403);
         const outcome = authenticator.verifyPasoFi(browser, input.get("code") ?? "", now);
         if (outcome.status === "verified") {
           const next = new URL("/continue", env.issuer);
@@ -709,18 +765,19 @@ export function createApp(store, env, client = authClient(env)) {
           return response;
         }
         if (outcome.status === "limited") return page("Wait before trying again",
-          '<p>Too many codes were entered. Start a fresh sign-in after ten minutes.</p>', 429);
-        feedback = '<p role="alert">That code could not be verified. Check the current code in your authenticator app.</p>';
+          '<p>Too many wrong codes were entered. For your security, wait ten minutes, then sign in again.</p>' + lostAuthenticator(), 429);
+        feedback = '<p class="alert" role="alert">That code didn\'t work. Codes change every 30 seconds: enter the one your app shows now.</p>';
       }
       return page(flow.setupKey ? (isPasoFi ? "Set up your PasoFi authenticator"
         : knownName ? "Set up your authenticator for " + knownName : "Set up your authenticator")
-        : (isPasoFi ? "Verify PasoFi staff sign-in" : isFarmer ? "Verify your Smart Farmer action" : "Verify administrator sign-in"),
-        (flow.setupKey ? "" : '<p>Open your authenticator app and enter the current 6-digit code for your Onesa account.</p>') +
+        : (isPasoFi ? "Verify PasoFi staff sign-in" : isFarmer ? "Verify your Smart Farmer action" : "Enter your authenticator code"),
+        (flow.setupKey ? "" : '<p>Open your authenticator app and enter the 6-digit code it shows for Onesa.</p>') +
         '<p class="muted">Signed in as <strong><!--email_off-->' + esc(flow.email) + '<!--/email_off--></strong></p>' +
         authenticatorSetup(flow.email, flow.setupKey) + feedback + '<div class="authenticator-verification">' +
         post(pasoFiFactorPath, flow.csrf,
           '<label>6-digit code<input name="code" required pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>' +
-          '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>', feedback ? 400 : 200);
+          '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>' +
+        (flow.setupKey ? "" : lostAuthenticator()), feedback ? 400 : 200);
     }
     if (p === "/internal/signup-entry" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
@@ -835,7 +892,7 @@ export function createApp(store, env, client = authClient(env)) {
           (p === "/login" && (url.searchParams.has("audience") || entry !== null))) {
         const tier = url.searchParams.get("audience") ?? "user";
         if (!["user", "admin"].includes(tier) || url.searchParams.getAll("audience").length > 1)
-          return page("Choose a registration type", '<a href="/account">Return to your account</a>', 400);
+          return page("This sign-up link doesn't work", "<p>The link is incomplete. Go back to the app or website and choose Sign up again.</p>" + nextStep("/account", "Open your Onesa account"), 400);
         const stored = new URL(hotspot ? "/account" : destination, env.origin);
         stored.searchParams.set("enrollment", tier);
         if (url.searchParams.has("product") || url.searchParams.has("platform") || entry !== null) {
@@ -844,10 +901,10 @@ export function createApp(store, env, client = authClient(env)) {
               url.searchParams.getAll("product").length !== 1 || url.searchParams.getAll("platform").length > 1 ||
               (entry !== null && (url.searchParams.getAll("entry").length !== 1 ||
                 !isRegistrationEntry(product, platform, tier, entry))))
-            return page("Unknown registration entry", '<a href="/account">Continue to your account</a>', 400);
+            return page("This sign-up link doesn't work", "<p>The link names an app we don't recognise. Go back to the app or website and choose Sign up again.</p>" + nextStep("/account", "Open your Onesa account"), 400);
           if (!returns.has(returnKey(product, platform, tier, entry)) ||
               (hotspot && !connectedProducts.has(product)))
-            return page("Product registration unavailable", "The return to your product has not been configured.", 503);
+            return page("Sign-up isn't open yet", "<p>Sign-up for this app isn't available yet. You can still create an Onesa account and ask for access later.</p>" + nextStep("/register", "Create an Onesa account"), 503);
           stored.searchParams.set("product", product);
           stored.searchParams.set("platform", platform);
           if (entry !== null) stored.searchParams.set("entry", entry);
@@ -921,7 +978,7 @@ export function createApp(store, env, client = authClient(env)) {
         }
         return true;
       });
-      if (!started) return page("Start PasoFi hotspot registration", "Open registration from the PasoFi hotspot to continue.", 400);
+      if (!started) return page("Start again from the hotspot", "<p>Finish signing up on the same phone or computer you started on. Connect to the PasoFi hotspot and choose Sign up again.</p>", 400);
       return redirect(location, cookies);
     }
     if (p === "/callback" && method === "GET") {
@@ -936,8 +993,12 @@ export function createApp(store, env, client = authClient(env)) {
       if (!flow) {
         const resume = browserResumes(req).find(candidate => candidate.state === state);
         const retry = resume ? retryPath(resume.destination, env.origin) : "/login";
-        return page("Sign-in expired", '<a href="' + esc(retry) + '">Start sign-in again</a>', 400);
+        return page("Sign-in took too long", "<p>The sign-in expired or was finished in another tab. Start again; it only takes a moment.</p>" + nextStep(retry, "Sign in again"), 400);
       }
+      // Problems on the way back wear the look and support line of the
+      // product the person signed up for.
+      const flowProduct = new URL(flow.destination, env.origin).searchParams.get("product");
+      useBrand(flowProduct === "internal-documents" ? "intranet" : flowProduct);
       const oauthError = url.searchParams.get("error");
       if (["login_required","interaction_required","consent_required"].includes(oauthError) &&
           new URL(flow.destination, env.origin).searchParams.get("_factor_primary") === "reuse") {
@@ -1014,7 +1075,7 @@ export function createApp(store, env, client = authClient(env)) {
         product, target.searchParams.get("platform"), tier, target.searchParams.get("entry"),
       ));
       if (product && tier && !destination)
-        return page("Product registration unavailable", "The product return is no longer configured.", 503);
+        return page("Sign-up isn't open yet", "<p>Your Onesa account is ready, but this app isn't accepting sign-ups yet.</p>" + nextStep("/account", "Open your Onesa account"), 503);
       const invitedAgent = accessRequest?.role === "agent" && target.searchParams.has("invite") &&
         !store.lookup(env.issuer, identity.sub);
       const user = store.register(
@@ -1029,7 +1090,7 @@ export function createApp(store, env, client = authClient(env)) {
       );
       target.searchParams.delete("enrollment");
       if (["suspended", "rejected"].includes(user.status))
-        return page("Account access is disabled", "This account is currently suspended or its access request was declined. Contact your Onesa administrator if you believe this is a mistake.", 403);
+        return page("Account can't be used", "<p>This Onesa account is suspended, being deleted, or was not approved.</p><p class=\"muted\">If you think this is a mistake, contact us. " + supportLine() + "</p>", 403);
       if (invitedAgent) store.requestProductStaff(user.id);
       const session = secret(),
         csrf = secret();
@@ -1059,7 +1120,7 @@ export function createApp(store, env, client = authClient(env)) {
     const session = store.one(sessionLookup, sessionHash, Date.now());
     if (p === "/access" && ["GET", "POST"].includes(method)) {
       const entry = accessEntry(url);
-      if (!entry) return page("Access request unavailable", "", 404);
+      if (!entry) return page("This access link doesn't work", "<p>The link is incomplete or no longer offered. You can ask for access to Onesa products from your account.</p>" + nextStep("/account#product-access", "Open your Onesa account"), 404);
       const { product, role, path } = entry;
       const staff = role === "agent";
       const label = staff ? "staff" : "administrator";
@@ -1067,19 +1128,22 @@ export function createApp(store, env, client = authClient(env)) {
       const name = product === "intranet" ? intranetName : adminProductName(product);
       const title = name + " " + label + " access";
       const next = "?return=" + encodeURIComponent(path);
-      if (!session) return page(title,
+      const explain = "<p>" + (staff ? "Staff access lets you serve PasoFi customers. " : "Administrator access lets you manage " + esc(name) + ". ") +
+        (session ? "Send your request and an existing administrator reviews it." :
+          "Sign in with the Onesa account you use for work, then send your request. An existing administrator reviews it.") + "</p>";
+      if (!session) return page(title, explain +
         '<div class="actions"><a class="primary" href="/login' + esc(next) + '">Sign in</a>' +
-        '<a href="/register' + esc(next) + '">Sign up</a></div>', method === "GET" ? 200 : 401);
+        '<a href="/register' + esc(next) + '">Create an Onesa account</a></div>', method === "GET" ? 200 : 401);
       if (method === "POST") {
         const form = new URLSearchParams(await req.text());
         if (req.headers.get("origin") !== env.origin || !compare(form.get("csrf"), session.csrf))
-          return page("Reload the access request", '<a href="' + esc(path) + '">Try again</a>', 403);
+          return page("Please try again", "<p>This page was open too long, so we couldn't send your request.</p>" + nextStep(path, "Reload and try again"), 403);
         if (staff) store.requestProductStaff(session.id);
         else store.requestRegistration(session.id, "admin", ...products);
         return redirect(path);
       }
-      const productReturn = product === "pasofi" ? "https://pasofi.mobile.onesa.eu/admin"
-        : returns.get(returnKey(products[0], "web", "admin")) ?? "/account";
+      const productReturn = env.productLinks?.get(launchKey(products[0], "admin")) ??
+        (product === "pasofi" ? "https://pasofi.mobile.onesa.eu/admin" : returns.get(returnKey(products[0], "web", "admin")) ?? "/account");
       const statuses = staff ? [["pasofi", store.staffRequest(session.id) ??
         (["agent", "support", "administrator"].includes(store.activeGrant(session.id, "pasofi")?.role) ||
          store.activeProductAdministrator(session.id, "pasofi") ? "active" : null)]] :
@@ -1087,38 +1151,44 @@ export function createApp(store, env, client = authClient(env)) {
           ["administrator", "owner"].includes(store.activeGrant(session.id, scope)?.role) ? "active" :
           productAdministratorRequests(store.db, session.id).get(scope)]);
       const saved = statuses.filter(([, status]) => status && status !== "deleted");
+      const pending = saved.some(([, status]) => status === "pending");
       return page(title,
-        saved.map(([scope, status]) => "<p>" + (statuses.length > 1 ? esc(adminProductName(scope)) + " · " : "") +
-          esc(accessLabels[status]) + "</p>").join("") +
+        (saved.length ? '<ul class="status-list">' + saved.map(([scope, status]) => "<li>" +
+          (statuses.length > 1 ? "<strong>" + esc(adminProductName(scope)) + "</strong> " : "") +
+          pill(status, accessLabels[status]) + "</li>").join("") + "</ul>" : explain) +
+        (pending ? "<p>Your request has been sent. An administrator reviews it; the result shows here and in your Onesa account.</p>" : "") +
         (saved.length < statuses.length ? post(esc(path), session.csrf,
           '<button class="primary">Request ' + label + ' access</button>') : "") +
-        '<p><a href="' + esc(productReturn) + '">Return to ' + esc(name) + '</a></p>');
+        '<p class="actions"><a href="' + esc(productReturn) + '">Go to ' + esc(name) + '</a><a href="/account">Your Onesa account</a></p>');
     }
     if (p === "/account/authenticator" && ["GET", "POST"].includes(method)) {
       if (!authenticator || !session || session.state !== "active")
-        return page("Sign in to verify your identity", '<a href="/account">Open My account</a>', 403);
+        return page("Sign in first", "<p>Sign in to your Onesa account to use your authenticator.</p>" + nextStep("/login?return=%2Faccount%23account-security", "Sign in"), 403);
       const token = readCookie(req, "authenticator");
       const now = Date.now();
       const view = authenticator.view(token, sessionHash, session.id, now);
-      if (!view) return page("Verification expired", '<a href="/account#account-security">Start a fresh verification</a>', 400);
-      if (view.locked) return page("Wait before trying again", '<p>Too many codes were entered. Wait ten minutes, then start a fresh verification.</p><a href="/account#account-security">Return to account security</a>', 429);
+      if (!view) return page("Code check expired", "<p>For your security, this step only lasts five minutes. Start it again from your account.</p>" + nextStep("/account#account-security", "Back to your account"), 400);
+      if (view.locked) return page("Wait before trying again", '<p>Too many wrong codes were entered. For your security, wait ten minutes, then try again.</p>' +
+        nextStep("/account#account-security", "Back to your account") + lostAuthenticator(), 429);
       let feedback = "";
       if (method === "POST") {
         const input = new URLSearchParams(await req.text());
         if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), session.csrf))
-          return page("Verification request expired", '<a href="/account#account-security">Return to account security</a>', 403);
+          return page("Code check expired", "<p>This page was open too long. Start the code check again from your account.</p>" + nextStep("/account#account-security", "Back to your account"), 403);
         const result = authenticator.verify(token, sessionHash, session.id, input.get("code") ?? "", now);
         if (result.status === "verified") return redirect(result.destination, [
           cookie("session", result.session, 1800), cookie("authenticator", "", 0),
         ]);
-        feedback = '<p role="alert">That code could not be verified. Check the current code in your authenticator app.</p>';
+        feedback = '<p class="alert" role="alert">That code didn\'t work. Codes change every 30 seconds: enter the one your app shows now.</p>';
       }
       return page(view.setupKey ? "Set up your authenticator" : "Enter your authenticator code",
-        '<p>Verifying <strong><!--email_off-->' + esc(session.email) + '<!--/email_off--></strong></p>' +
+        (view.setupKey ? "" : '<p>Open your authenticator app and enter the 6-digit code it shows for Onesa.</p>') +
+        '<p class="muted">Signed in as <strong><!--email_off-->' + esc(session.email) + '<!--/email_off--></strong></p>' +
         authenticatorSetup(session.email, view.setupKey) + feedback +
         '<div class="authenticator-verification">' + post("/account/authenticator", session.csrf,
-          '<label>Six-digit code<input name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>' +
-          '<button class="primary">Verify and continue</button>') + '</div>', feedback ? 400 : 200);
+          '<label>6-digit code<input name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>' +
+          '<button class="primary">Verify and continue</button>') + '</div>' +
+        (view.setupKey ? "" : lostAuthenticator()), feedback ? 400 : 200);
     }
     if (p === "/account/closure" && method === "GET") {
       const destination = "/account#account-closure";
@@ -1135,34 +1205,46 @@ export function createApp(store, env, client = authClient(env)) {
         }
         const invite = url.searchParams.get("invite");
         const suffix = invite && /^[\w-]{43}$/.test(invite) ? "?invite=" + encodeURIComponent(invite) : "";
-        return page(
+        const signedOut = readCookie(req, "signed-out") === "1";
+        const landing = page(
           "Sign in",
-          '<p>One Onesa account signs you in to every Onesa product. Sign in to see your product access, ' +
-          'request access to another product, set up a second factor or close your account.</p>' +
+          (signedOut ? '<p class="notice" role="status">You’re signed out of your Onesa account on this device.</p>' : "") +
+          '<p>One Onesa account signs you in to every Onesa product. Sign in to see the products you use, ' +
+          'ask for access to another, manage your password and authenticator, or delete your account.</p>' +
           '<div class="actions"><a class="primary" href="/login' + suffix + '">Sign in</a>' +
-          '<a href="/register' + suffix + '">Create account</a></div>',
+          '<a href="/register' + suffix + '">Create an account</a></div>',
         );
+        if (signedOut) landing.headers.append("set-cookie", cookie("signed-out", "", 0));
+        return landing;
       }
       if (p !== "/admin") {
         const products = productPanels(session);
         const active = session.state === "active";
+        const enrolled = authenticator?.enrolled(session.id);
+        const factorLink = "/verify-factor?return=%2Faccount%23account-security";
         return page(
           "Your account",
           '<div class="account-summary"><div class="actions"><strong><!--email_off-->' +
             esc(session.email) + '<!--/email_off--></strong>' +
             pill(session.state, active ? "Account active" : "Account pending") +
             '</div><p class="muted">Email verified</p>' +
-            (active ? "" : '<p class="muted">Your account is awaiting administrator approval.</p>') + '</div>' +
+            (active ? "" : '<p class="muted">An Onesa administrator still needs to approve your account. You can use products once it’s approved.</p>') + '</div>' +
             '<div class="account-grid">' + products + '<div class="account-side">' +
             '<section class="account-panel" aria-labelledby="account-security"><h2 id="account-security">Account security</h2>' +
-            '<p><a href="/verify-factor?return=%2Faccount%23account-security">Set up or verify a second factor</a></p>' +
-            (env.connection
-              ? post(
+            (authenticator
+              ? '<div class="security-item"><h3>Authenticator app</h3>' + (enrolled
+                ? "<p>" + pill("active", "Set up") + '</p><p class="muted">You enter a code from it when you sign in to staff and administrator tools.</p>' +
+                  '<p><a class="text-action" href="' + factorLink + '">Test your authenticator</a></p>'
+                : "<p>" + pill("none", "Not set up") + '</p><p class="muted">Staff and administrators need one to sign in.</p>' +
+                  '<p><a class="text-action" href="' + factorLink + '">Set up an authenticator app</a></p>') + "</div>"
+              : '<p><a class="text-action" href="' + factorLink + '">Set up or verify a second factor</a></p>') +
+            '<div class="security-item"><h3>Password</h3>' + (env.connection
+              ? '<p class="muted">We’ll email you a link to choose a new password.</p>' + post(
                   "/account/recovery",
                   session.csrf,
-                  "<button>Send password reset email</button>",
+                  "<button>Email me a reset link</button>",
                 )
-              : "<p>Use Forgot password on the sign-in screen to recover your password.</p>") +
+              : '<p class="muted">Use “Forgot password” on the sign-in screen to choose a new password.</p>') + "</div>" +
             '</section><section class="account-panel" aria-labelledby="account-closure"><h2 id="account-closure">Account closure</h2>' +
             '<details><summary>Close your account</summary>' +
             '<p>Closure immediately suspends access and starts account and product-data cleanup. Onesa verifies cleanup separately and retains records as required by law.</p>' +
@@ -1170,7 +1252,7 @@ export function createApp(store, env, client = authClient(env)) {
               '<div class="actions"><label>Type DELETE to confirm<input name="confirm" required autocomplete="off" spellcheck="false"></label>' +
               '<button>Request account closure</button></div>') +
             '</details></section></div></div><div class="account-footer">' +
-            post("/logout", session.csrf, env.auth0LogoutEnabled ? "<button>Sign out</button>" : "<button>Sign out here</button>") + '</div>',
+            post("/logout", session.csrf, "<button>Sign out</button>") + '</div>',
           200, true, ["identity", platformGrant].some(product => store.activeGrant(session.id, product)?.role === "administrator"),
         );
       }
@@ -1204,7 +1286,7 @@ export function createApp(store, env, client = authClient(env)) {
         const requested = requestedProducts(product);
         if (form.getAll("product").length > 1 || form.getAll("tier").length !== 1 ||
             (product !== null && (!requested.length || form.get("tier") !== "admin")))
-          return page("Choose a product", '<a href="/account#administrator-access">Return to administrator access</a>', 400);
+          return page("Choose a product", "<p>Pick the product you want administrator access to.</p>" + nextStep("/account#product-access", "Back to your account"), 400);
         store.requestRegistration(session.id, form.get("tier"), ...requested);
         return redirect(product ? "/account#access-" + product : "/account");
       }
@@ -1212,7 +1294,7 @@ export function createApp(store, env, client = authClient(env)) {
         const product = form.get("product");
         const requested = requestedProducts(product);
         if (form.getAll("product").length !== 1 || !requested.length)
-          return page("Product unavailable", '<a href="/account">Return to your account</a>', 400);
+          return page("Choose a product", "<p>Pick one of the listed products to ask for access.</p>" + nextStep("/account#product-access", "Back to your account"), 400);
         store.requestAccess(session.id, ...requested);
         return redirect("/account");
       }
@@ -1287,7 +1369,7 @@ export function createApp(store, env, client = authClient(env)) {
     const identityGrant = session && store.activeGrant(session.id, "identity");
     const scopeProduct = (method === "POST" ? form?.get("product") : url.searchParams.get("product")) || "";
     if (scopeProduct && !Object.hasOwn(products, scopeProduct))
-      return page("Product unavailable", "", 404);
+      return page("Product not found", "<p>Onesa has no product with that name.</p>" + nextStep("/admin", "Open Identity administration"), 404);
     const scopedGrant = session && scopeProduct
       ? store.activeGrant(session.id, scopeProduct)
       : null;
@@ -1299,8 +1381,11 @@ export function createApp(store, env, client = authClient(env)) {
     );
     if (!session || (scopeProduct ? !(globalAdministrator || canManageProduct) : !globalAdministrator)) {
       const request = method === "GET" && requestedProducts(scopeProduct).length
-        ? '<a class="primary" href="' + esc(accessPath(scopeProduct, "administrator")) + '">Request administrator access</a>' : "";
-      return page(scopeProduct ? "Administrator access required" : "Identity administrator required", request, 403);
+        ? '<p class="next"><a class="primary" href="' + esc(accessPath(scopeProduct, "administrator")) + '">Request administrator access</a></p>'
+        : nextStep("/account", "Open your Onesa account");
+      return page(scopeProduct ? "Administrator access required" : "Identity administrator required",
+        "<p>" + (scopeProduct ? "Your Onesa account isn't an administrator of " + esc(adminProductName(scopeProduct)) + "."
+          : "Identity administration is only for Onesa's account administrators.") + "</p>" + request, 403);
     }
     if (!freshFactor(session.mfa_at, Date.now()))
       return factorVerification(

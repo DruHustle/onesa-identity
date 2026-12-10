@@ -100,3 +100,32 @@ export function registrationReturns(origin, override) {
   }
   return results;
 }
+
+// Where "Open <product>" in the account takes a person who already has
+// access: the product's own start page, never a sign-up return page (Company
+// Portal's return page only links back to the account, a loop). Product
+// administrators open the product's administration screen.
+const productionLaunchLinks = {
+  portal: { user: "https://portal.onesa.eu/intranet", admin: "https://portal.onesa.eu/admin" },
+  "internal-documents": "https://docs.internal.onesa.eu/",
+  security: "https://security.onesa.eu/",
+  farmer: "https://farmer.onesa.eu/",
+  factory: "https://factory.onesa.eu/",
+  logistics: "https://logistics.onesa.eu/",
+  ai: "https://platform.onesa.eu/",
+  drone: "https://drone.onesa.eu/",
+  robot: "https://robot.onesa.eu/console",
+  mobile: "https://mobile.onesa.eu/account/",
+  pasofi: { user: "https://pasofi.mobile.onesa.eu/", admin: "https://pasofi.mobile.onesa.eu/admin" },
+};
+export const launchKey = (product, tier) => product + "/" + tier;
+/** Product start pages for the production Account; other deployments fall back to their return registry. */
+export function productLaunchLinks(origin) {
+  const links = new Map();
+  if (!productionAccountOrigins.has(origin)) return links;
+  for (const [product, target] of Object.entries(productionLaunchLinks)) {
+    const tiers = typeof target === "string" ? { user: target, admin: target } : target;
+    for (const [tier, url] of Object.entries(tiers)) links.set(launchKey(product, tier), url);
+  }
+  return links;
+}

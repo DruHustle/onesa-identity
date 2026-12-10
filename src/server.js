@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { openStore, products, configurableAdminRoles, sharedProducts, audienceGroups } from "./store.js";
 import { createApp } from "./web.js";
-import { infrastructureEntry, registrationReturns, returnKey } from "./registration-returns.js";
+import { infrastructureEntry, productLaunchLinks, registrationReturns, returnKey } from "./registration-returns.js";
 
 const hostname = url => url.hostname.replace(/\.$/, "");
 const productionIdentityHosts = ["account.onesa.eu", "auth.onesa.eu", "onesa.eu.auth0.com"];
@@ -205,6 +205,7 @@ export function configuration(env) {
     requireExistingStore: storeMode === "existing",
     resources,
     registrationReturns: returns,
+    productLinks: productLaunchLinks(origin.origin),
     policyKey,
     connection: env.AUTH0_DATABASE_CONNECTION,
     auth0LogoutEnabled: env.AUTH0_LOGOUT_ENABLED === "true",
