@@ -55,6 +55,13 @@ const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const brandMark = brand => brand.mark === "onesa"
   ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
   : '<span class="brand-mark" aria-hidden="true">' + (brand.mark === "wifi" ? wifiMark : esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
+// The header logo: "onesa" with the product's name small and boxed beside it,
+// like the Onesa UG wordmark on onesa.eu. PasoFi keeps its own logo.
+const brandLogo = brand => brand.word
+  ? '<a href="/account" class="wordmark" aria-label="' + esc(brand.word === "Account" ? "Onesa account" : "Onesa " + brand.word + " account") +
+    '">onesa<span>' + esc(brand.word) + "</span></a>"
+  : '<a href="/account">' + brandMark(brand) + '<span class="brand-name">' + esc(brand.name) +
+    (brand.product ? "<small>" + esc(brand.label || "Onesa account") + "</small>" : "") + "</span></a>";
 const page = (title, body, status = 200, wide = false, administration = false, resume = null, brand = currentBrand()) =>
   new Response(`<!doctype html><html lang="en"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -199,9 +206,11 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .brand-mark svg { width: 22px; height: 22px; }
       .brand-name { display: grid; line-height: 1.15; }
       .brand-name small { font-weight: 500; font-size: .75rem; color: var(--label-ink); opacity: var(--label-opacity); letter-spacing: 0; }
+      header > a.wordmark { gap: 9px; font: 700 1.75rem/1 Arial, Helvetica, sans-serif; letter-spacing: -.07em; }
+      .wordmark span { font-size: .5625rem; font-weight: 700; line-height: 1; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; border: 1px solid currentColor; padding: .35em .5em; }
       .brand-via { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--muted); }
 </style></head><body>
-    ${brand.product ? '<div class="brand-band">' : ""}<header><a href="/account">${brandMark(brand)}<span class="brand-name">${esc(brand.name)}${brand.product ? '<small>' + esc(brand.label || "Onesa account") + '</small>' : ""}</span></a>
+    ${brand.product ? '<div class="brand-band">' : ""}<header>${brandLogo(brand)}
     <nav aria-label="Account"><a href="/account">${brand.product ? "Onesa account" : "My account"}</a>${administration ? '<a href="/admin">Administration</a>' : ""}</nav></header>${brand.product ? "</div>" : ""}
     <main${wide ? ' class="wide"' : ""}><h1>${esc(title)}</h1>${body}${brand.product ? '<p class="brand-via">Secured by your Onesa account.</p>' : ""}</main></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } },

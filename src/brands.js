@@ -4,8 +4,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // access requests) wear that product's colours, type and name, so the step feels
 // like part of the app they came from. Values follow each app's live styles.
 // Pages without a product keep the Onesa account look.
+// `word` is the small product name beside "onesa" in the header logo, as in the
+// Onesa UG wordmark (onesa.eu). A brand without one (PasoFi) keeps its own logo.
 const onesa = {
-  name: "Onesa", label: "",
+  name: "Onesa", label: "", word: "Account",
   font: "Arial, Helvetica, sans-serif",
   bg: "#F5F8F7", surface: "#FFFFFF", ink: "#172B4D", heading: "#102B29", muted: "#526B69",
   line: "#D9E6E1", field: "#9AAEAA", soft: "#FBFDFC", tint: "#F0F8F5",
@@ -33,7 +35,7 @@ const brands = new Map([
     mark: "wifi",
   }],
   ["mobile", {
-    name: "Onesa Mobile", label: "Within reach",
+    name: "Onesa Mobile", label: "Within reach", word: "Mobile",
     font: "Inter, -apple-system, \"Segoe UI\", sans-serif",
     bg: "#F4F7F5", surface: "#FFFFFF", ink: "#001A33", heading: "#001A33", muted: "#4D6075",
     line: "#DCE5E0", field: "#A6B4C2", soft: "#F8FBF9", tint: "#EEF9EA",
@@ -42,7 +44,7 @@ const brands = new Map([
     mark: "initial",
   }],
   ["farmer", {
-    name: "Smart Farmer", label: "An Onesa product",
+    name: "Smart Farmer", label: "An Onesa product", word: "Smart Farmer",
     font: "Inter, -apple-system, \"Segoe UI\", sans-serif",
     bg: "#F6F8F4", surface: "#FFFFFF", ink: "#14263A", heading: "#14263A", muted: "#4F6152",
     line: "#DDE6DA", field: "#A7B6A5", soft: "#FAFCF8", tint: "#EEF6EE",
@@ -51,7 +53,7 @@ const brands = new Map([
     mark: "initial",
   }],
   ["factory", {
-    name: "Smart Factory", label: "Industrial operations",
+    name: "Smart Factory", label: "Industrial operations", word: "Smart Factory",
     font: "-apple-system, \"Segoe UI\", sans-serif",
     ...darkSuite("#FF8C42", { bg: "#0A0E27", surface: "#121735", ink: "#E8ECF1", heading: "#FFFFFF",
       line: "#252B52", soft: "#161C3F", tint: "#161C3F", onAccent: "#0A0E27", headerBg: "#0A0E27", headerLine: "#252B52",
@@ -59,22 +61,22 @@ const brands = new Map([
     mark: "initial",
   }],
   ["logistics", {
-    name: "Smart Logistics", label: "Supply chain operations",
+    name: "Smart Logistics", label: "Supply chain operations", word: "Smart Logistics",
     ...darkSuite("#5ED3E4", { bg: "#0D1725", onAccent: "#102332", headerBg: "#0D1725",
       font: "-apple-system, \"Segoe UI\", sans-serif" }),
     mark: "initial",
   }],
-  ["ai", { name: "Onesa AI Platform", label: "", ...darkSuite("#5EEAD4"), mark: "initial" }],
-  ["drone", { name: "Onesa Drone", label: "Mission operations", ...darkSuite("#6AD6BE"), mark: "initial" }],
-  ["robot", { name: "Onesa Robot", label: "", ...darkSuite("#5EEAD4"), mark: "initial" }],
+  ["ai", { name: "Onesa AI Platform", label: "", word: "AI Platform", ...darkSuite("#5EEAD4"), mark: "initial" }],
+  ["drone", { name: "Onesa Drone", label: "Mission operations", word: "Drone", ...darkSuite("#6AD6BE"), mark: "initial" }],
+  ["robot", { name: "Onesa Robot", label: "", word: "Robot", ...darkSuite("#5EEAD4"), mark: "initial" }],
   ["security", {
-    name: "Onesa Security", label: "Control plane",
+    name: "Onesa Security", label: "Control plane", word: "Security",
     ...darkSuite("#5EDDB9", { bg: "#080F1A", surface: "#0F1A2A", ink: "#E8F0F9", onAccent: "#051917", headerBg: "#080F1A",
       font: "Inter, -apple-system, \"Segoe UI\", sans-serif" }),
     mark: "initial",
   }],
   ["intranet", {
-    name: "Onesa Intranet", label: "",
+    name: "Onesa Intranet", label: "", word: "Intranet",
     ...darkSuite("#8EE2CC", { bg: "#111D1B", surface: "#172725", ink: "#E3EFED", heading: "#F2FAF8", muted: "#A9C2BD",
       line: "#29403C", field: "#40605A", soft: "#1C2F2C", tint: "#1C2F2C", onAccent: "#102B29", headerBg: "#111D1B",
       headerLine: "#29403C", radius: "8px", font: "system-ui, sans-serif" }),
