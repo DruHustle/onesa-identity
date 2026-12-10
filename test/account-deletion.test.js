@@ -242,6 +242,13 @@ test("only Identity administrators can work deletion steps", async t => {
     csrf, product: "farmer", kind: "deletion-step", id: f.member.id, target: "farmer", status: "completed",
   }), { cookie, origin });
   assert.equal(attempt.status, 403);
+  // Without a management client, the Auth0 step says which user to delete by hand.
+  f.claims.sub = "oidc|closure-admin";
+  f.claims.email = "admin@onesa.test";
+  const admin = await f.signIn("/login?return=%2Fadmin");
+  const queue = await (await f.call("/admin", "GET", undefined, { cookie: admin.cookie })).text();
+  assert.match(queue, /Delete <code>oidc\|closure-member<\/code> in the Auth0 dashboard/);
+  assert.doesNotMatch(queue, /Remove Auth0 sign-in/);
   assert.equal(f.store.one("SELECT status FROM account_deletion_outbox WHERE id=? AND target='farmer'", f.member.id).status, "pending");
 });
 
