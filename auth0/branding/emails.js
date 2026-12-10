@@ -52,12 +52,15 @@ export function emailLook(product) {
   // Dark products use the Onesa light body; their own colours stay in the header and button.
   const body = luminance(brand.surface) > 0.5 ? brand : onesa;
   return {
-    name: text(brand.name), label: text(brand.label ?? ""), font: font(brand.font),
+    name: text(brand.name), font: font(brand.font),
+    // The header lockup: "onesa" with the product's name small beside it, or a boxed "UG"
+    // for Company Portal. Emails carry no images, so the product mark is left out.
+    word: text(brand.lockup === "ug" ? "" : brand.word), wordInk: color(brand.wordInk ?? brand.headerInk),
+    lockup: brand.lockup === "ug" ? "ug" : "product",
     bg: color(body.bg), surface: color(body.surface), ink: color(body.ink), heading: color(body.heading),
     muted: color(body.muted), line: color(body.line), link: color(body.link),
     headerBg: color(brand.headerBg === "transparent" ? brand.surface : brand.headerBg),
     headerInk: color(brand.headerInk), top: color(brand.top),
-    labelInk: color(brand.labelInk ?? brand.headerInk), labelOpacity: brand.labelInk ? "1" : ".85",
     accent: color(brand.accent), onAccent: color(brand.onAccent),
     radius: /^\d{1,3}px$/.test(brand.radius) ? brand.radius : "8px",
     support: text(support.get(product) ?? onesaSupport),
@@ -122,8 +125,9 @@ function body(config, message) {
     '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;background:{{ e_surface }};border:1px solid {{ e_line }};border-radius:16px;overflow:hidden">',
     '<tr><td style="height:4px;line-height:4px;font-size:0;background:{{ e_top }}">&nbsp;</td></tr>',
     '<tr><td style="background:{{ e_headerBg }};padding:20px 28px;font-family:{{ e_font }};color:{{ e_headerInk }}">',
-    '<div style="font-size:20px;font-weight:700;line-height:1.2">{{ e_name }}</div>',
-    '{%- if e_label != "" -%}<div style="font-size:12px;line-height:1.4;color:{{ e_labelInk }};opacity:{{ e_labelOpacity }}">{{ e_label }}</div>{%- endif -%}</td></tr>',
+    '<div style="font-size:26px;font-weight:800;line-height:1.1;letter-spacing:-0.03em;white-space:nowrap">onesa',
+    '{%- if e_lockup == "ug" -%}<span style="display:inline-block;box-sizing:border-box;width:18px;height:18px;overflow:hidden;margin-left:5px;border:1.5px solid {{ e_headerInk }};font-size:9px;font-weight:800;line-height:15px;text-align:center;vertical-align:baseline">UG</span>',
+    '{%- else -%}<span style="margin-left:7px;font-size:11px;font-weight:400;letter-spacing:0.01em;color:{{ e_wordInk }}">{{ e_word }}</span>{%- endif -%}</div></td></tr>',
     '<tr><td style="padding:28px 28px 8px;font-family:{{ e_font }};color:{{ e_ink }}">',
     `<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:{{ e_heading }}">${message.heading}</h1>`,
     `<p style="${p}">${message.lead}</p>`,

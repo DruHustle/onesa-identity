@@ -48,13 +48,22 @@ const brandVariables = brand => Object.entries({
   line: brand.line, field: brand.field, soft: brand.soft, tint: brand.tint, accent: brand.accent,
   "accent-hover": brand.accentHover, "on-accent": brand.onAccent, link: brand.link, focus: brand.focus,
   "header-bg": brand.headerBg, "header-ink": brand.headerInk, "header-line": brand.headerLine, top: brand.top, radius: brand.radius,
-  "label-ink": brand.labelInk ?? brand.headerInk, "label-opacity": brand.labelInk ? "1" : ".8",
+  "word-ink": brand.wordInk ?? brand.headerInk,
 }).map(([name, value]) => "--" + name + ": " + value + ";").join(" ");
 const onesaIcon = "https://onesa.eu/brand/icons/v1/onesa-company-180.png";
 const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.5a5.5 5.5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg>';
 const brandMark = brand => brand.mark === "onesa"
   ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
   : '<span class="brand-mark" aria-hidden="true">' + (brand.mark === "wifi" ? wifiMark : esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
+// The Onesa lockup (owner standard): mark, "onesa", then the product's name small on
+// the same baseline; Company Portal pages show "onesa" with a boxed "UG". One
+// accessible name for the whole link, so screen readers don't read the parts.
+const lockupName = brand => brand.lockup === "ug" ? "Onesa UG"
+  : brand.product ? (brand.name.startsWith("Onesa ") ? brand.name : "Onesa " + brand.name) : "Onesa Account";
+const lockup = brand => '<a href="/account" class="lockup" aria-label="' + esc(lockupName(brand)) + '">' +
+  (brand.lockup === "ug" ? "" : brandMark(brand)) + '<span class="lockup-text" aria-hidden="true">onesa' +
+  (brand.lockup === "ug" ? '<span class="lockup-ug">UG</span>' : '<span class="lockup-product">' + esc(brand.word) + "</span>") +
+  "</span></a>";
 const page = (title, body, status = 200, wide = false, administration = false, resume = null, brand = currentBrand()) =>
   new Response(`<!doctype html><html lang="en"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -197,11 +206,17 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .brand-band nav a { color: var(--header-ink); opacity: .9; }
       .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 800; }
       .brand-mark svg { width: 22px; height: 22px; }
-      .brand-name { display: grid; line-height: 1.15; }
-      .brand-name small { font-weight: 500; font-size: .75rem; color: var(--label-ink); opacity: var(--label-opacity); letter-spacing: 0; }
+      header > a.lockup { gap: .3em; min-width: 0; font-size: clamp(1.375rem, 7vw, 1.625rem); font-weight: 800; line-height: 1; letter-spacing: -.03em; white-space: nowrap; }
+      .lockup img { width: 1.1em; height: 1.1em; flex: none; }
+      .lockup .brand-mark { flex: none; width: 1.75em; height: 1.75em; border-radius: .45em; font-size: .63em; letter-spacing: 0; }
+      .lockup .brand-mark svg { width: 1.25em; height: 1.25em; }
+      .lockup-text { min-width: 0; }
+      .lockup-product { margin-left: .65em; font-size: min(.43em, 3.6vw); font-weight: 400; letter-spacing: .01em; color: var(--word-ink); }
+      /* A square box whose bottom edge sits on the baseline (overflow:hidden puts an inline-block's baseline at its bottom). */
+      .lockup-ug { display: inline-block; box-sizing: border-box; width: 2em; height: 2em; overflow: hidden; margin-left: .5em; border: 1.5px solid currentColor; font-size: .34em; font-weight: 800; letter-spacing: 0; line-height: calc(2em - 3px); text-align: center; vertical-align: baseline; }
       .brand-via { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--muted); }
 </style></head><body>
-    ${brand.product ? '<div class="brand-band">' : ""}<header><a href="/account">${brandMark(brand)}<span class="brand-name">${esc(brand.name)}${brand.product ? '<small>' + esc(brand.label || "Onesa account") + '</small>' : ""}</span></a>
+    ${brand.product ? '<div class="brand-band">' : ""}<header>${lockup(brand)}
     <nav aria-label="Account"><a href="/account">${brand.product ? "Onesa account" : "My account"}</a>${administration ? '<a href="/admin">Administration</a>' : ""}</nav></header>${brand.product ? "</div>" : ""}
     <main${wide ? ' class="wide"' : ""}><h1>${esc(title)}</h1>${body}${brand.product ? '<p class="brand-via">Secured by your Onesa account.</p>' : ""}</main></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } },
@@ -509,6 +524,9 @@ function deletionEmail(origin, kind, email, reference, requestedAt) {
     subject: (kind === "requested" ? "We’re deleting your Onesa account" : "Your Onesa account is deleted") + " (" + reference + ")",
     text: lines.join("\n\n") + "\n\nOnesa UG\n",
     html: '<div style="font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#10302a;max-width:560px">' +
+      // The Onesa Account lockup, as text: emails carry no images.
+      '<p style="margin:0 0 24px;font-size:26px;font-weight:800;line-height:1.1;letter-spacing:-0.03em;color:#102B29;white-space:nowrap">' +
+      'onesa<span style="margin-left:7px;font-size:11px;font-weight:400;letter-spacing:0.01em;color:#0B725E">account</span></p>' +
       lines.map(line => "<p>" + esc(line).replace(esc(keep), '<a href="' + esc(keep) + '">' + esc(keep) + "</a>") + "</p>").join("") +
       '<p style="color:#5b6f69">Onesa UG</p></div>',
   };

@@ -32,10 +32,12 @@ test("a product's own client gets its look; shared clients keep the Onesa look",
   assert.doesNotMatch(body, new RegExp(sharedClient));
   const pasofi = emailLook("pasofi");
   assert.equal(pasofi.name, "PasoFi");
-  assert.equal(pasofi.label, "An Onesa Mobile product");
   assert.equal(pasofi.headerBg, "#001A33");
-  assert.equal(pasofi.labelInk, "#C7F5B5");
-  assert.equal(pasofi.labelOpacity, "1");
+  // The header shows the Onesa lockup: "onesa" with "pasofi" small in a soft blue.
+  assert.equal(pasofi.word, "pasofi");
+  assert.equal(pasofi.wordInk, "#73B0F8");
+  assert.equal(pasofi.lockup, "product");
+  assert.equal(emailLook("portal").lockup, "ug");
   assert.match(pasofi.support, /\+263 715 092 221/);
   // Dark products keep their header and button but use a light, readable body.
   const ai = emailLook("ai");
