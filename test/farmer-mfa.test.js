@@ -101,7 +101,7 @@ async function begin(f, flow) {
 }
 
 function setupKey(html) {
-  const encoded = html.match(/aria-label="Authenticator setup key">([A-Z2-7]+)</)?.[1];
+  const encoded = html.match(/aria-label="Authenticator setup key">([A-Z2-7 ]+)</)?.[1]?.replaceAll(" ", "");
   assert.ok(encoded, "first enrollment is shown only after a fresh primary password sign-in");
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = [...encoded].map(char => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");

@@ -154,7 +154,7 @@ async function verifyRegistration(t, { product, platform, entry, role, productRe
   assert.equal(store.lookup(issuer, account.subject), undefined);
   assert.equal(cookies.has("__Host-onesa-session"), false);
 
-  const retry = await enterProvider(link(await verification.text(), "Resend verification email"));
+  const retry = await enterProvider(link(await verification.text(), "Send the email again"));
   assert.equal(retry.get("prompt"), "login");
   assert.equal(retry.get("max_age"), "0");
   assert.equal(retry.get("onesa_email_verification"), "resend");
@@ -168,7 +168,7 @@ async function verifyRegistration(t, { product, platform, entry, role, productRe
   assert.equal(new URL(delivered.ticket).origin, new URL(issuer).origin);
   assert.ok(verificationTickets.delete(delivered.ticket), "the provider consumed a one-use verification ticket");
   account.verified = true;
-  const continueEntry = new URL(link(await queued.text(), "Continue sign-in"), origin);
+  const continueEntry = new URL(link(await queued.text(), "I have confirmed my email"), origin);
   assert.equal(continueEntry.searchParams.get("email_verification"), "continue");
   const resumed = await visit("/account/registration/resume");
   assert.equal(resumed.status, 303);

@@ -666,7 +666,7 @@ test("the Onesa Account entry preserves invitations for sign-in and registration
   const html = await account.text();
   assert.match(html, /<h1>Sign in<\/h1>/);
   assert.ok(html.includes('href="/login?invite=' + invitation + '"'));
-  assert.ok(html.includes('href="/register?invite=' + invitation + '">Create account'));
+  assert.ok(html.includes('href="/register?invite=' + invitation + '">Create an account'));
   assert.doesNotMatch(html, /type="password"/);
   for (const [path, hint] of [["/login", null], ["/register", "signup"]]) {
     const start = await call(path + "?invite=" + invitation);
@@ -693,7 +693,7 @@ test("the signed-out Account page is focused and existing feature returns still 
     assert.equal(overview.headers.has("set-cookie"), false);
     assert.match(html, /<h1>Sign in<\/h1>/);
     assert.match(html, /href="\/login">Sign in<\/a>/);
-    assert.match(html, /href="\/register">Create account<\/a>/);
+    assert.match(html, /href="\/register">Create an account<\/a>/);
     assert.doesNotMatch(html, /Product access|Account security|Request administrator access|Smart Farmer/);
     assert.doesNotMatch(html, /<form|identity-admin@onesa\.test/);
     for (const section of ["product-access", "account-security"]) {
@@ -992,7 +992,7 @@ test("verified product registration grants ordinary access only to the originati
   const cookie = done.headers.getSetCookie().find(value => value.startsWith("__Host-onesa-session=")).split(";")[0];
   const html = await (await call("/account", "GET", undefined, { cookie })).text();
   assert.match(html, /<!--email_off-->farmer-signup@onesa\.test<!--\/email_off-->/);
-  assert.match(html, /Smart Farmer<\/strong>[\s\S]*?Approved · user[\s\S]*?Open Smart Farmer/);
+  assert.match(html, /Smart Farmer<\/strong>[\s\S]*?Approved · User[\s\S]*?Open Smart Farmer/);
   assert.match(html, /<option value="factory">Smart Factory<\/option>/);
   assert.doesNotMatch(html, /href="\/admin"/);
   await signup("farmer", "farmer-signup");
@@ -1098,7 +1098,7 @@ test("protected entry offers normal signup and queues staff access only on an ex
     subject, audience, client: "pasofi-web",
   }), { authorization: "Bearer " + env.policyKey });
   assert.equal((await call("/access?product=pasofi&role=platform")).status, 404);
-  assert.match(await (await call(path)).text(), /Sign up/);
+  assert.match(await (await call(path)).text(), /Create an Onesa account/);
   const returnPath = "/register?return=" + encodeURIComponent(path);
   setRedeem(async () => ({ iss: env.issuer, sub: subject, email: "agent@example.test", email_verified: true }));
   const started = await call(returnPath);
@@ -1229,7 +1229,7 @@ test("self-service requests preserve account ownership and require an independen
   const account = store.lookup(env.issuer, subject);
   const accountPage = () => call("/account", "GET", undefined, { cookie: first.cookie });
   const html = await (await accountPage()).text();
-  assert.match(html, /awaiting administrator approval/);
+  assert.match(html, /still needs to approve your account/);
   assert.match(html, /<option value="farmer">Smart Farmer<\/option>/);
   const csrf = html.match(/name="csrf" value="([^"]+)"/)[1];
   const request = (product, token = csrf, origin = env.origin) =>
@@ -1659,8 +1659,8 @@ test("active Onesa administrators can enroll and verify a local authenticator af
   assert.equal(setup.headers.get("referrer-policy"), "same-origin");
   assert.match(setup.headers.get("content-security-policy"), /img-src [^;]* data:/);
   const html = await setup.text();
-  assert.match(html, /src="data:image\/gif;base64,[A-Za-z0-9+/]+=*" alt="Onesa authenticator setup QR code"/);
-  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7]+)</)[1];
+  assert.match(html, /src="data:image\/gif;base64,[A-Za-z0-9+/]+=*" alt="QR code for adding Onesa to an authenticator app"/);
+  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7 ]+)</)[1].replaceAll(" ", "");
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = Array.from(setupKey, letter => alphabet.indexOf(letter).toString(2).padStart(5, "0")).join("");
   const raw = Buffer.from(bits.match(/[01]{8}/g).map(value => parseInt(value, 2)));
@@ -1743,7 +1743,7 @@ test("PasoFi staff can enroll during app sign-in and return without a browser re
   const html = await before.text();
   assert.match(html, /Set up your PasoFi authenticator/);
   assert.match(html, /data:image\/gif/);
-  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7]+)</)[1];
+  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7 ]+)</)[1].replaceAll(" ", "");
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = Array.from(setupKey, char => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");
   const code = authenticatorCode(Buffer.from(bits.match(/[01]{8}/g).map(value => parseInt(value, 2))), Math.floor(Date.now() / 30000));
@@ -1796,8 +1796,8 @@ test("product administrators verify with Identity's authenticator; other roles c
   assert.equal(lateAnswer.status, 403);
   const latePage = await lateAnswer.text();
   assert.match(latePage, /Set up your authenticator first/);
-  assert.match(latePage, /Administrator access to Onesa Drone needs a second factor/);
-  assert.ok(latePage.includes('href="/account#account-security"'));
+  assert.match(latePage, /Signing in to Onesa Drone needs an authenticator app/);
+  assert.ok(latePage.includes('href="/login?return=%2Faccount%23account-security"'));
 
   const state = "drone-state-from-the-original-auth0-transaction";
   const { ticket } = await (await service("start", { allowEnrollment: true })).json();
@@ -1807,7 +1807,7 @@ test("product administrators verify with Identity's authenticator; other roles c
   assert.match(html, /<title>Set up your authenticator for Onesa Drone<\/title>/);
   assert.match(html, /Verify and continue to Onesa Drone/);
   assert.doesNotMatch(html, /PasoFi/);
-  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7]+)</)[1];
+  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7 ]+)</)[1].replaceAll(" ", "");
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = Array.from(setupKey, char => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");
   const raw = Buffer.from(bits.match(/[01]{8}/g).map(value => parseInt(value, 2)));
@@ -1867,7 +1867,7 @@ test("an internal staff tool's code lasts its own Auth0 session for eight hours,
   const begun = await call(step + "?ticket=" + ticket + "&state=" + state);
   const cookies = { cookie: begun.headers.getSetCookie()[0].split(";")[0], origin: env.origin };
   const html = await (await call(step, "GET", undefined, cookies)).text();
-  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7]+)</)[1];
+  const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7 ]+)</)[1].replaceAll(" ", "");
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = Array.from(setupKey, char => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");
   const raw = Buffer.from(bits.match(/[01]{8}/g).map(value => parseInt(value, 2)));
@@ -2351,12 +2351,12 @@ test("Account distinguishes a verified OIDC identity with an unverified email fr
   const identity = { iss: env.issuer, sub: "auth0|fixture", email: "fixture@example.test", email_verified: false };
   const invalid = await finish("/register", { ...identity, sub: "" });
   assert.equal(invalid.status, 502);
-  assert.doesNotMatch(await invalid.text(), /Verify your email|Resend verification/);
+  assert.doesNotMatch(await invalid.text(), /Confirm your email|Send the email again/);
 
   const unverified = await finish("/register?audience=admin", identity);
   assert.equal(unverified.status, 403);
   const html = await unverified.text();
-  const [, resend] = html.match(/href="([^"]+)">Resend verification email/);
+  const [, resend] = html.match(/href="([^"]+)">Send the email again/);
   assert.equal(resend.replaceAll("&amp;", "&"), "/login?audience=admin&email_verification=resend");
   const restarted = await call(resend.replaceAll("&amp;", "&"));
   const params = new URL(restarted.headers.get("location")).searchParams;
