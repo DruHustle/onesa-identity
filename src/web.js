@@ -1680,10 +1680,12 @@ export function createApp(store, env, client = authClient(env)) {
             (step.receipt ? '<span class="muted">' + esc(step.receipt) + "</span>" : "") + "</div>" +
             pill(step.status === "completed" ? "active" : step.status === "failed" ? "rejected" : "pending", label);
           if (step.status === "completed") return '<li class="admin-row">' + row + "</li>";
-          const auth0 = step.target === "auth0" && env.verification
+          const auth0 = step.target !== "auth0" ? "" : env.verification
             ? post("/admin/change", session.csrf, hidden("kind", "deletion-auth0") + hidden("id", request.id) +
                 "<button>Remove Auth0 sign-in</button>")
-            : "";
+            : '<p class="muted">Delete ' + (store.all("SELECT subject FROM links WHERE id=? AND issuer=?", request.id, env.issuer)
+                .map(link => "<code>" + esc(link.subject) + "</code>").join(", ") || "the person’s user") +
+              " in the Auth0 dashboard (User Management → Users), then mark this step done.</p>";
           return '<li class="admin-row">' + row + auth0 +
             '<details class="admin-panel admin-form"><summary>Record outcome</summary><div class="admin-panel-body">' +
             post("/admin/change", session.csrf, hidden("kind", "deletion-step") + hidden("id", request.id) +
