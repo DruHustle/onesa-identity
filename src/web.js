@@ -161,6 +161,9 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       button, .primary { cursor: pointer; }
       button:not(.primary) { border-color: var(--accent); color: var(--link); font-weight: 600; }
       button:not(.primary):hover { background: var(--tint); }
+      /* Administration keeps neutral secondary buttons, so removing or declining never looks like approving. */
+      :where(.identity-admin) button:not(.primary) { border-color: var(--field); color: var(--ink); }
+      :where(.identity-admin) button:not(.primary):hover { background: var(--soft); }
       .primary { display: inline-flex; align-items: center; background: var(--accent); border-color: var(--accent); color: var(--on-accent); text-decoration: none; }
       .primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
       :is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
