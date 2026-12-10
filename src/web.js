@@ -160,6 +160,7 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
       :is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
       .next { margin: 1.25rem 0 1rem; }
+      .actions + p { margin-top: 1.25rem; }
       .notice, .alert { padding: .75rem 1rem; border-radius: 10px; border: 1px solid var(--line); background: var(--tint); }
       .alert { border-color: #CBA6AB; background: #FFF3F4; color: #6E1F28; }
       .hint { margin: .5rem 0 0; font-size: .9375rem; }
@@ -1128,7 +1129,8 @@ export function createApp(store, env, client = authClient(env)) {
       const title = name + " " + label + " access";
       const next = "?return=" + encodeURIComponent(path);
       const explain = "<p>" + (staff ? "Staff access lets you serve PasoFi customers. " : "Administrator access lets you manage " + esc(name) + ". ") +
-        "Sign in with the Onesa account you use for work, then send your request. An existing administrator reviews it.</p>";
+        (session ? "Send your request and an existing administrator reviews it." :
+          "Sign in with the Onesa account you use for work, then send your request. An existing administrator reviews it.") + "</p>";
       if (!session) return page(title, explain +
         '<div class="actions"><a class="primary" href="/login' + esc(next) + '">Sign in</a>' +
         '<a href="/register' + esc(next) + '">Create an Onesa account</a></div>', method === "GET" ? 200 : 401);
