@@ -194,6 +194,20 @@ export function configuration(env) {
       clientSecret: credential("AUTH0_VERIFICATION_CLIENT_SECRET"),
     };
   }
+  // Email (deletion confirmations) stays off unless a Resend key is given.
+  const mailProvider = env.IDENTITY_MAIL_PROVIDER ?? "disabled";
+  if (!["disabled", "resend"].includes(mailProvider)) throw Error("Invalid IDENTITY_MAIL_PROVIDER");
+  let mail;
+  if (mailProvider === "resend") {
+    const apiKey = credential("RESEND_API_KEY");
+    if (!/^re_[A-Za-z0-9_]{8,200}$/.test(apiKey)) throw Error("Expected a Resend API key");
+    const from = required("IDENTITY_MAIL_FROM");
+    const address = /^[^<>\r\n"]{1,64} <([^@\s<>]+@[a-z0-9.-]+\.[a-z]{2,})>$/i;
+    if (!address.test(from)) throw Error("IDENTITY_MAIL_FROM must look like: Onesa <account@mail.onesa.eu>");
+    const replyTo = env.IDENTITY_MAIL_REPLY_TO;
+    if (replyTo && !/^[^@\s<>]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(replyTo)) throw Error("Invalid IDENTITY_MAIL_REPLY_TO");
+    mail = { apiKey, from, replyTo };
+  }
   const authenticatorKey = env.IDENTITY_AUTHENTICATOR_KEY_FILE ? credential("IDENTITY_AUTHENTICATOR_KEY") : undefined;
   if (authenticatorKey && !/^[a-fA-F0-9]{64}$/.test(authenticatorKey))
     throw Error("Expected a 256-bit authenticator encryption key");
@@ -210,6 +224,7 @@ export function configuration(env) {
     connection: env.AUTH0_DATABASE_CONNECTION,
     auth0LogoutEnabled: env.AUTH0_LOGOUT_ENABLED === "true",
     verification,
+    mail,
     authenticatorKey: authenticatorKey ? Buffer.from(authenticatorKey, "hex") : undefined,
   };
 }
@@ -224,6 +239,15 @@ if (
     throw Error("IDENTITY_DATABASE is required");
   const store = openStore(process.env.IDENTITY_DATABASE, { existingOnly: env.requireExistingStore }),
     app = createApp(store, env);
+  // Retention runs at start and every six hours; mail goes out every 20 s.
+  const retain = () => { try { store.applyRetention(); } catch (error) { console.error("Retention failed:", error.message); } };
+  retain();
+  setInterval(retain, 6 * 3600000).unref();
+  if (app.mailer) {
+    const send = () => app.mailer.deliver().catch(error => console.error("Mail delivery failed:", error.message));
+    setTimeout(send, 5000).unref();
+    setInterval(send, 20000).unref();
+  }
   createServer(async (incoming, out) => {
     try {
       const chunks = [];

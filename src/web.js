@@ -4,6 +4,7 @@ import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { accountAuthenticator, backupCodeCount, backupCodeInput, validAuthSession } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
+import { createMailer } from "./mail.js";
 import { currentBrand, useBrand, withBrandScope } from "./brands.js";
 import {
   secret, digest, Rejected, products, accountProducts, internalProducts, registrations,
@@ -474,6 +475,44 @@ const deletionStepName = target => target === "auth0" ? "Onesa sign-in (Auth0)" 
 const deletionContact = (brand = currentBrand()) =>
   'Email <a href="mailto:info@onesa.eu">info@onesa.eu</a> from your account\'s email address' +
   (brand.product === "pasofi" ? ", or contact PasoFi support (WhatsApp or call +263 715 092 221)" : "");
+// What stays after a deletion, and for how long. The GDPR sets no fixed
+// periods: it allows keeping only what a law requires (Art. 17(3)(b)) or what
+// is needed for legal claims (Art. 17(3)(e)), and only as long as needed
+// (Art. 5(1)(e)). The periods are those of German law, which Onesa UG
+// follows. Pruning is applyRetention in store.js.
+const retainedRecords = () =>
+  "<li>Records a law requires us to keep, and only those. Under German commercial and tax law, for example, " +
+  "invoices and other accounting records stay for 8 years and business letters for 6 years (§ 257 HGB, § 147 AO). " +
+  "We use them for nothing else.</li>" +
+  "<li>A record that you asked us to delete your account: the reference and dates, without your email address. " +
+  "It shows we did what you asked, and goes at the end of the third year after we finish.</li>" +
+  "<li>Security records of changes to your account, such as access requests, approvals and authenticator changes. They name you by an internal number; " +
+  "a record of an invitation or an email change also holds the address involved. They go at the end of the third year after each change, " +
+  "the limitation period for legal claims (§§ 195, 199 BGB).</li>";
+function deletionEmail(origin, kind, email, reference, requestedAt) {
+  const keep = origin + "/delete-account#what-we-keep";
+  const lines = kind === "requested" ? [
+    "We received your request on " + longDate.format(requestedAt) + " to delete your Onesa account (" + email + ").",
+    "Reference: " + reference,
+    "You’re signed out and can no longer use Onesa apps with this account. We finish deleting your data by " +
+      longDate.format(requestedAt + deletionWindow) + " and will email you when it’s done.",
+    "Some records stay for a limited time because the law requires it: " + keep,
+    "Didn’t ask for this? Reply to this email or write to info@onesa.eu straight away, and quote your reference.",
+  ] : [
+    "We’ve finished deleting your Onesa account (" + email + ").",
+    "Reference: " + reference,
+    "Your sign-in, email address and access to Onesa apps are gone, and each app has deleted your data.",
+    "Some records stay for a limited time because the law requires it: " + keep,
+    "This is the last email we’ll send to this address about your account. Questions? Reply, or write to info@onesa.eu.",
+  ];
+  return {
+    subject: (kind === "requested" ? "We’re deleting your Onesa account" : "Your Onesa account is deleted") + " (" + reference + ")",
+    text: lines.join("\n\n") + "\n\nOnesa UG\n",
+    html: '<div style="font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#10302a;max-width:560px">' +
+      lines.map(line => "<p>" + esc(line).replace(esc(keep), '<a href="' + esc(keep) + '">' + esc(keep) + "</a>") + "</p>").join("") +
+      '<p style="color:#5b6f69">Onesa UG</p></div>',
+  };
+}
 export function authClient(env, transport) {
   let configured;
   async function get() {
@@ -516,6 +555,7 @@ function factorAge(destination, origin) {
   return { maxAge: params.get("_factor_primary") === "reuse" ? 1800 : 300 };
 }
 export function createApp(store, env, client = authClient(env)) {
+  const mailer = env.mail ? createMailer(store, env.mail) : null;
   const authenticator = env.authenticatorKey ? accountAuthenticator(store, env.authenticatorKey) : null;
   const pasoFiFactorPath = "/account/pasofi-authenticator";
   const administerPasoFiStaff = pasoFiStaffAdministration(store, env);
@@ -1330,10 +1370,8 @@ export function createApp(store, env, client = authClient(env)) {
         "<li>Your sign-in, email address and password</li>" +
         "<li>Your access to every Onesa app</li>" +
         "<li>Your profile and data in each app, unless the law requires us to keep it</li></ul>" +
-        "<h2>What we keep</h2><ul>" +
-        "<li>Records the law requires us to keep, such as invoices and payments, for as long as the law requires</li>" +
-        "<li>A security record that the account existed and was deleted, which protects against fraud and abuse</li></ul>" +
-        "<p>We finish within 30 days of your request.</p>" +
+        '<h2 id="what-we-keep">What we keep, and for how long</h2><ul>' + retainedRecords() + "</ul>" +
+        "<p>We finish within 30 days of your request" + (mailer ? ", and email you when we start and when we’re done" : "") + ".</p>" +
         "<p>Can’t sign in? " + deletionContact() + ", and we’ll delete it for you.</p>" +
         nextStep(session ? deletionPath : "/login?return=" + encodeURIComponent(deletionPath),
           session ? "Continue to delete your account" : "Sign in to delete your account"));
@@ -1487,11 +1525,15 @@ export function createApp(store, env, client = authClient(env)) {
             nextStep(deletionPath, "Confirm it’s you"), 403);
         const method = freshFactor(session.mfa_at, Date.now()) ? "authenticator" : "password";
         const request = store.requestDeletion(session.id, method);
+        if (mailer && !request.repeated)
+          mailer.queue({ account: session.id, kind: "deletion-requested", to: session.email,
+            ...deletionEmail(env.origin, "requested", session.email, request.reference, request.requestedAt) });
         const result = page("We’re deleting your account",
           "<p>Request received on " + esc(longDate.format(request.requestedAt)) + ". Reference <strong>" + esc(request.reference) + "</strong>.</p>" +
           "<p>You’re signed out and can no longer use Onesa apps with this account.</p>" +
           "<p>We finish deleting your data by <strong>" + esc(longDate.format(request.requestedAt + deletionWindow)) + "</strong>. " +
-          "Records the law requires us to keep, such as invoices, stay for as long as the law requires.</p>" +
+          'Some records stay for a limited time because the law requires it: <a href="/delete-account#what-we-keep">see what we keep</a>.</p>' +
+          (mailer ? "<p>We’re emailing a confirmation to <strong><!--email_off-->" + esc(session.email) + "<!--/email_off--></strong>.</p>" : "") +
           "<p>Changed your mind or have a question? " + deletionContact() + " and quote your reference.</p>");
         result.headers.append("set-cookie", cookie("session", "", 0));
         result.headers.append("set-cookie", cookie("registration", "", 0));
@@ -1767,7 +1809,9 @@ export function createApp(store, env, client = authClient(env)) {
           '<ul class="admin-list">' + steps + "</ul>" +
           (done
             ? post("/admin/change", session.csrf, hidden("kind", "deletion-finish") + hidden("id", request.id) +
-                "<p>Every step is done. Finishing removes the email address, sign-in links and authenticator Onesa Identity holds. The security log is kept.</p>" +
+                "<p>Every step is done. Finishing removes the email address, sign-in links and authenticator Onesa Identity holds" +
+                (mailer ? ", after emailing the person that their account is deleted" : "") +
+                ". The security log stays until the end of the third year after each entry.</p>" +
                 '<button class="primary">Finish deletion</button>')
             : '<p class="muted">Mark each step done once that app (or Auth0) has deleted the person’s data, then finish the deletion.</p>') +
           "</div></details></li>";
@@ -1824,7 +1868,13 @@ export function createApp(store, env, client = authClient(env)) {
         }
         if (kind === "deletion-step")
           store.deletionStep(session.id, target, form.get("target"), form.get("status"), form.get("receipt"));
-        if (kind === "deletion-finish") store.finishDeletion(session.id, target);
+        if (kind === "deletion-finish") {
+          const request = store.deletionQueue().find(entry => entry.id === target);
+          store.finishDeletion(session.id, target);
+          if (mailer && request?.email && !request.email.endsWith("@deleted.invalid"))
+            mailer.queue({ account: target, kind: "deletion-completed", to: request.email,
+              ...deletionEmail(env.origin, "completed", request.email, request.reference, request.requested_at) });
+        }
         if (kind === "deletion-auth0") {
           const request = store.deletionQueue().find(entry => entry.id === target);
           if (!request || !env.verification) throw new Rejected("This deletion request is already finished or doesn't exist");
@@ -1888,7 +1938,7 @@ export function createApp(store, env, client = authClient(env)) {
     }
     return new Response(null, { status: 405 });
   }
-  return async (req) => withBrandScope(async () => {
+  const handler = async (req) => withBrandScope(async () => {
     let response;
     try {
       response = await handle(req);
@@ -1925,4 +1975,6 @@ export function createApp(store, env, client = authClient(env)) {
     );
     return response;
   });
+  handler.mailer = mailer;
+  return handler;
 }

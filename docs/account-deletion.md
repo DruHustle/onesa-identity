@@ -44,3 +44,27 @@ The reset signs them out everywhere. They set up a new authenticator at their ne
 ## Still for the owner
 - Retention periods for the records the law requires us to keep. The public page says "for as long as the law requires" until they're set.
 - Whether to grant `delete:users` to the verification M2M client, which is a tenant change.
+
+## What we keep, and for how long
+The GDPR sets no fixed periods. It allows keeping only what a law requires (Art. 17(3)(b)) or what is needed for legal claims (Art. 17(3)(e)), and only as long as needed (Art. 5(1)(e)). The periods below come from German law, which Onesa UG follows. `/delete-account#what-we-keep` says the same.
+
+- **Records a law requires, in the apps:** under German commercial and tax law, for example, accounting records such as invoices are kept 8 years and business letters 6 years (§ 257 HGB, § 147 AO). Each app keeps only those, and uses them for nothing else.
+- **Finished deletion requests in Identity:** the reference and dates, with no email address. They're removed at the end of the third year after the deletion was finished.
+- **The Identity audit log:** entries are removed at the end of the third year after each entry, the limitation period for legal claims (§§ 195, 199 BGB).
+  - `applyRetention` runs when Identity starts and every 6 hours.
+  - It deletes the oldest entries and records the last one removed in `audit_checkpoint`, and the hash chain continues from there. A trigger lets entries go only once the checkpoint covers them and they're older than its cutoff. The checkpoint only moves forward and can't be deleted.
+  - Each run that removes something records `apply-retention` in the audit log.
+- **Queued emails** are removed once sent, once given up, or after 7 days.
+
+## Confirmation emails
+When mail is on, Identity sends two emails:
+- when someone asks to delete their account: the reference, the finish-by date, and "Didn't ask for this? Reply…";
+- when an administrator finishes the deletion: sent to the old address just before it's removed.
+
+Emails go through Resend's HTTP API (free plan) from the `mail.onesa.eu` domain, which Company Portal already verified. Identity uses its own Resend key, so either service's key can be revoked on its own.
+- Each email waits in `mail_outbox` until Resend accepts it.
+- Retries run after 1 min, 5 min, 30 min, 2 h and 6 h, with Resend's Idempotency-Key so a retry can't send twice.
+- A refusal (4xx) is recorded as `mail-failed` and dropped. A sent email is recorded as `mail-sent` with Resend's receipt id, never with the address.
+
+Mail is off until these are set (see `scripts/identity-mail-setup.sh`):
+`IDENTITY_MAIL_PROVIDER=resend`, `RESEND_API_KEY_FILE`, `IDENTITY_MAIL_FROM` (for example `Onesa <account@mail.onesa.eu>`) and `IDENTITY_MAIL_REPLY_TO=info@onesa.eu`.

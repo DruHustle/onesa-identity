@@ -102,6 +102,11 @@ const auditHash = (previous, row) =>
     row.target,
     row.detail,
   ]));
+// Retention (GDPR Art. 5(1)(e), storage limitation): security history and
+// finished deletion records stay until the end of the third year after the
+// event, the limitation period for legal claims (§§ 195, 199 BGB), then go.
+export const retentionCutoff = now => Date.UTC(new Date(now).getUTCFullYear() - 3, 0, 1);
+export const mailKeepFor = 7 * 86400000;
 export class Rejected extends Error {}
 const check = (condition, message) => {
   if (!condition) throw new Rejected(message);
@@ -143,6 +148,19 @@ export function openStore(path, { existingOnly = false } = {}) {
       PRIMARY KEY(id,product)
     );
     CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT, detail TEXT NOT NULL);
+    -- Where pruned audit history ends. The hash chain continues from here,
+    -- and only entries at or before it, older than its cutoff, may go.
+    CREATE TABLE IF NOT EXISTS audit_checkpoint(
+      id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL, entry_hash TEXT NOT NULL,
+      cutoff INTEGER NOT NULL, pruned_at INTEGER NOT NULL
+    );
+    -- Emails waiting to go out. A row is removed once sent or given up, and
+    -- after a week at most, so addresses don't linger here.
+    CREATE TABLE IF NOT EXISTS mail_outbox(
+      id TEXT PRIMARY KEY, account_id TEXT, kind TEXT NOT NULL, recipient TEXT NOT NULL,
+      subject TEXT NOT NULL, text TEXT NOT NULL, html TEXT NOT NULL,
+      created_at INTEGER NOT NULL, next_attempt_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+    );
     CREATE TABLE IF NOT EXISTS invites(hash TEXT PRIMARY KEY, email TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS challenges(hash TEXT PRIMARY KEY, state TEXT NOT NULL, nonce TEXT NOT NULL, verifier TEXT NOT NULL, destination TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS registration_resumes(hash TEXT NOT NULL, state TEXT PRIMARY KEY, destination TEXT NOT NULL, expires INTEGER NOT NULL);
@@ -260,8 +278,11 @@ export function openStore(path, { existingOnly = false } = {}) {
     }
   }
 
+  // The newest entry, or the checkpoint when every older entry was pruned.
+  const chainHead = () => one("SELECT seq,entry_hash FROM audit ORDER BY seq DESC LIMIT 1") ??
+    one("SELECT seq,entry_hash FROM audit_checkpoint WHERE id=1");
   function verifyAuditChain() {
-    let previous = "";
+    let previous = one("SELECT entry_hash FROM audit_checkpoint WHERE id=1")?.entry_hash ?? "";
     const rows = all(
       "SELECT seq,at,actor,action,target,detail,prev_hash,entry_hash FROM audit ORDER BY seq",
     );
@@ -290,7 +311,7 @@ export function openStore(path, { existingOnly = false } = {}) {
   }
 
   function appendAuditEvent(row) {
-    const previousRow = one("SELECT seq,entry_hash FROM audit ORDER BY seq DESC LIMIT 1");
+    const previousRow = chainHead();
     const seq = (previousRow?.seq ?? 0) + 1;
     if (row.seq !== seq) throw Error("Recovery audit sequence mismatch");
     const previous = previousRow?.entry_hash ?? "";
@@ -305,18 +326,37 @@ export function openStore(path, { existingOnly = false } = {}) {
     CREATE TRIGGER IF NOT EXISTS audit_append_only_update
       BEFORE UPDATE ON audit
       BEGIN SELECT RAISE(ABORT, 'Identity audit log is append-only'); END;
-    CREATE TRIGGER IF NOT EXISTS audit_append_only_delete
-      BEFORE DELETE ON audit
-      BEGIN SELECT RAISE(ABORT, 'Identity audit log is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS audit_checkpoint_forward
+      BEFORE UPDATE ON audit_checkpoint WHEN NEW.seq <= OLD.seq OR NEW.cutoff < OLD.cutoff
+      BEGIN SELECT RAISE(ABORT, 'Identity audit checkpoint only moves forward'); END;
+    CREATE TRIGGER IF NOT EXISTS audit_checkpoint_kept
+      BEFORE DELETE ON audit_checkpoint
+      BEGIN SELECT RAISE(ABORT, 'Identity audit checkpoint is kept'); END;
   `);
+  // Entries may only go once the checkpoint covers them and they're older
+  // than its cutoff (see applyRetention). Replaces the earlier delete-nothing
+  // trigger in one transaction.
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec(`
+      DROP TRIGGER IF EXISTS audit_append_only_delete;
+      CREATE TRIGGER audit_append_only_delete
+        BEFORE DELETE ON audit
+        WHEN OLD.seq > COALESCE((SELECT seq FROM audit_checkpoint WHERE id=1), 0)
+          OR OLD.at >= COALESCE((SELECT cutoff FROM audit_checkpoint WHERE id=1), 0)
+        BEGIN SELECT RAISE(ABORT, 'Identity audit log is append-only'); END;
+    `);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
   verifyAuditChain();
   db.exec("CREATE INDEX IF NOT EXISTS audit_shared_registrations ON audit(target,seq) WHERE action='shared-registration'");
   db.exec("CREATE INDEX IF NOT EXISTS audit_product_administrator_requests ON audit(target,seq) WHERE action='product-administrator-request'");
 
   const audit = (actor, action, id, detail = {}) => {
-    const previousRow = one(
-      "SELECT seq,entry_hash FROM audit ORDER BY seq DESC LIMIT 1",
-    );
+    const previousRow = chainHead();
     const seq = (previousRow?.seq ?? 0) + 1;
     const at = Date.now();
     const serialized = JSON.stringify(detail);
@@ -669,6 +709,7 @@ export function openStore(path, { existingOnly = false } = {}) {
       run("DELETE FROM account_authenticators WHERE id=?", id);
       run("DELETE FROM account_backup_codes WHERE id=?", id);
       run("DELETE FROM recovery_limit WHERE id=?", id);
+      run("DELETE FROM mail_outbox WHERE account_id=?", id);
       run("DELETE FROM links WHERE id=?", id);
       run("DELETE FROM invites WHERE email=? COLLATE NOCASE", account.email);
       run("UPDATE product_administrators SET status='revoked',revision=revision+1 WHERE id=? AND status='active'", id);
@@ -677,6 +718,33 @@ export function openStore(path, { existingOnly = false } = {}) {
         "deleted-" + id + "@deleted.invalid", id);
       run("UPDATE account_deletion_requests SET status='reconciled',completed_at=? WHERE id=?", now, id);
       audit(actor, "complete-account-deletion", id, { reference: request.reference ?? legacyReference(id) });
+    });
+  }
+  // Removes what has passed its retention period: audit entries from before
+  // the cutoff (the chain then continues from a checkpoint), finished deletion
+  // records, and mail that is a week old. Records what it removed.
+  function applyRetention(now = Date.now()) {
+    const cutoff = retentionCutoff(now);
+    return atomic(() => {
+      const boundary = one(`SELECT seq,entry_hash FROM audit
+        WHERE seq < COALESCE((SELECT min(seq) FROM audit WHERE at>=?), 9007199254740991)
+        ORDER BY seq DESC LIMIT 1`, cutoff);
+      let auditEntries = 0;
+      if (boundary) {
+        run(`INSERT INTO audit_checkpoint VALUES(1,?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET seq=excluded.seq,entry_hash=excluded.entry_hash,
+            cutoff=excluded.cutoff,pruned_at=excluded.pruned_at`, boundary.seq, boundary.entry_hash, cutoff, now);
+        auditEntries = run("DELETE FROM audit WHERE seq<=?", boundary.seq).changes;
+      }
+      const finished = all("SELECT id FROM account_deletion_requests WHERE status='reconciled' AND completed_at<?", cutoff);
+      for (const { id } of finished) {
+        run("DELETE FROM account_deletion_outbox WHERE id=?", id);
+        run("DELETE FROM account_deletion_requests WHERE id=?", id);
+      }
+      const mails = run("DELETE FROM mail_outbox WHERE created_at<?", now - mailKeepFor).changes;
+      if (auditEntries || finished.length || mails)
+        audit("retention", "apply-retention", null, { before: cutoff, auditEntries, deletionRecords: finished.length, mails });
+      return { auditEntries, deletionRecords: finished.length, mails };
     });
   }
   // Someone who lost their phone sets up a new authenticator at their next
@@ -906,6 +974,7 @@ export function openStore(path, { existingOnly = false } = {}) {
     audit,
     verifyAuditChain,
     verifyAuditEvents,
+    applyRetention,
     appendAuditEvent,
     atomic,
     lookup,
