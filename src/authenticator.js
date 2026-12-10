@@ -10,6 +10,15 @@ export const staffFactorSession = 8 * 3600 * 1000;
 export const validAuthSession = session =>
   typeof session === "string" && session.length >= 8 && session.length <= 512;
 const sessionHash = session => digest("auth0-session:" + session);
+// Backup codes: ten one-time codes for when the phone is lost. 10 characters
+// from 32 letters and digits (no 0/O or 1/I) is 50 bits each. Only a keyed
+// hash is stored, so the database alone can't be used to guess them.
+export const backupCodeCount = 10;
+const backupAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const backupCodeInput = code => {
+  const plain = String(code ?? "").toUpperCase().replace(/[\s-]/g, "");
+  return /^[A-HJ-NP-Z2-9]{10}$/.test(plain) ? plain : null;
+};
 
 function base32(key) {
   let output = "", bits = 0, value = 0;
@@ -34,6 +43,20 @@ export function authenticatorCode(key, counter) {
 }
 
 export function accountAuthenticator(store, key) {
+  const backupKey = createHmac("sha256", key).update("onesa-backup-codes").digest();
+  const backupHash = (accountId, plain) =>
+    createHmac("sha256", backupKey).update(accountId + ":" + plain).digest("base64url");
+  // Spends one unused backup code; runs inside the caller's transaction.
+  function spendBackupCode(accountId, plain) {
+    const used = store.run("UPDATE account_backup_codes SET used_at=? WHERE id=? AND code_hash=? AND used_at IS NULL",
+      Date.now(), accountId, backupHash(accountId, plain));
+    if (!used.changes) return false;
+    store.audit(accountId, "backup-code-used", accountId, { remaining: backupCodesLeft(accountId) });
+    return true;
+  }
+  function backupCodesLeft(accountId) {
+    return store.one("SELECT count(*) AS n FROM account_backup_codes WHERE id=? AND used_at IS NULL", accountId).n;
+  }
   function seal(secretKey, accountId) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -73,6 +96,20 @@ export function accountAuthenticator(store, key) {
     enrolled(accountId) {
       return Boolean(store.one("SELECT 1 FROM account_authenticators WHERE id=?", accountId));
     },
+    backupCodesLeft,
+    // New codes replace every earlier one, used or not. They're shown once.
+    createBackupCodes(accountId, now) {
+      return store.atomic(() => {
+        if (!store.one("SELECT 1 FROM account_authenticators WHERE id=?", accountId)) return null;
+        const replaced = store.run("DELETE FROM account_backup_codes WHERE id=?", accountId).changes;
+        const codes = Array.from({ length: backupCodeCount }, () =>
+          Array.from(randomBytes(10), byte => backupAlphabet[byte % 32]).join(""));
+        for (const plain of codes)
+          store.run("INSERT INTO account_backup_codes VALUES(?,?,?,NULL)", accountId, backupHash(accountId, plain), now);
+        store.audit(accountId, "backup-codes-created", accountId, { count: backupCodeCount, replaced });
+        return codes.map(plain => plain.slice(0, 5) + "-" + plain.slice(5));
+      });
+    },
     start(sessionHash, accountId, destination, now) {
       const token = secret();
       const existing = store.one("SELECT 1 FROM account_authenticators WHERE id=?", accountId);
@@ -93,14 +130,17 @@ export function accountAuthenticator(store, key) {
         const flow = load(token, sessionHash, accountId, now);
         if (!flow) return { status: "expired" };
         if (flow.attempts >= 5 || (flow.total_failures ?? 0) >= 10) return { status: "limited" };
-        if (!/^\d{6}$/.test(code)) return { status: "invalid" };
-        const approved = matchCode(flow.ciphertext ?? flow.enrollment, accountId, flow.last_counter, code, now);
+        const backup = flow.ciphertext ? backupCodeInput(code) : null;
+        if (!backup && !/^\d{6}$/.test(code)) return { status: "invalid" };
+        const approved = backup ? (spendBackupCode(accountId, backup) ? "backup" : undefined)
+          : matchCode(flow.ciphertext ?? flow.enrollment, accountId, flow.last_counter, code, now);
         if (approved === undefined) {
           store.run("UPDATE account_authenticator_flows SET attempts=attempts+1 WHERE hash=?", flow.hash);
           recordFailure(accountId, now);
           return { status: "invalid" };
         }
-        if (flow.ciphertext)
+        if (approved === "backup") { /* the code is spent; the app's counter is unchanged */ }
+        else if (flow.ciphertext)
           store.run("UPDATE account_authenticators SET last_counter=? WHERE id=?", approved, accountId);
         else {
           store.run("INSERT INTO account_authenticators VALUES(?,?,?,?)", accountId, flow.enrollment, approved, now);
@@ -150,15 +190,18 @@ export function accountAuthenticator(store, key) {
           WHERE f.browser_hash=? AND f.expires>? AND f.verified_at IS NULL`, now, digest(browser), now);
         if (!flow || (!flow.ciphertext && !flow.enrollment)) return {status:"expired"};
         if (flow.attempts >= 5 || (flow.failures ?? 0) >= 10) return {status:"limited"};
-        if (!/^\d{6}$/.test(code)) return {status:"invalid"};
-        const approved = matchCode(flow.ciphertext ?? flow.enrollment, flow.id, flow.last_counter, code, now);
+        const backup = flow.ciphertext ? backupCodeInput(code) : null;
+        if (!backup && !/^\d{6}$/.test(code)) return {status:"invalid"};
+        const approved = backup ? (spendBackupCode(flow.id, backup) ? "backup" : undefined)
+          : matchCode(flow.ciphertext ?? flow.enrollment, flow.id, flow.last_counter, code, now);
         if (approved === undefined) {
           store.run("UPDATE pasofi_authenticator_flows SET attempts=attempts+1 WHERE browser_hash=?", digest(browser));
           recordFailure(flow.id, now);
           return {status:"invalid"};
         }
         const receipt = flow.continuation === "receipt" ? secret() : null;
-        if (flow.ciphertext)
+        if (approved === "backup") { /* the code is spent; the app's counter is unchanged */ }
+        else if (flow.ciphertext)
           store.run("UPDATE account_authenticators SET last_counter=? WHERE id=?", approved, flow.id);
         else {
           store.run("INSERT INTO account_authenticators VALUES(?,?,?,?)", flow.id, flow.enrollment, approved, now);

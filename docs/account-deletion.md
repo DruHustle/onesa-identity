@@ -1,4 +1,4 @@
-# Account deletion and authenticator reset
+# Account deletion, backup codes and authenticator reset
 
 ## What a person sees
 - `https://account.onesa.eu/delete-account` is public, so app stores and people who can't sign in can read it. Add `?product=pasofi` to show it in PasoFi's look, with PasoFi's support line.
@@ -25,6 +25,16 @@
    The account id stays as a pseudonymous anchor, and the audit log is kept, so `verifyAuditChain()` still passes. The same email can later create a new, unrelated account.
 
 Every step is recorded in the audit log as `account-deletion-step` or `complete-account-deletion`.
+
+## Backup codes
+People with an authenticator can create 10 backup codes under **Account security → Backup codes**.
+- Creating them needs a code from the app in the last 5 minutes. The codes are shown once.
+- Each code works once, in place of a 6-digit code, on every Onesa code page: Account, staff tools, PasoFi Staff and Smart Farmer.
+- Creating new codes cancels all earlier ones.
+- Wrong backup codes count toward the same lockout as wrong 6-digit codes.
+- Identity stores only a keyed hash of each code (HMAC with a key derived from the authenticator key), so the database alone can't be used to guess them.
+- The audit log records `backup-codes-created` (count and how many were replaced) and `backup-code-used` (how many are left). It never stores the codes.
+- An administrator's authenticator reset, and finishing an account deletion, remove the codes.
 
 ## Lost authenticator
 Under `/admin` → account → **Reset authenticator**, an Identity administrator can remove someone else's authenticator; you can't reset your own. Only do it after confirming who's asking, for example by calling a number you already have for them.
