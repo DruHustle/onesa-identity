@@ -55,11 +55,12 @@ const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const brandMark = brand => brand.mark === "onesa"
   ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
   : '<span class="brand-mark" aria-hidden="true">' + (brand.mark === "wifi" ? wifiMark : esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
-// The header logo: "onesa" with the product's name small and boxed beside it,
-// like the Onesa UG wordmark on onesa.eu. PasoFi keeps its own logo.
+// The header logo: a bold "onesa" with the product's name small and lowercase
+// beside it on the same baseline, as in Onesa Mobile's header (the owner's
+// reference). PasoFi keeps its own logo.
 const brandLogo = brand => brand.word
   ? '<a href="/account" class="wordmark" aria-label="' + esc(brand.word === "Account" ? "Onesa account" : "Onesa " + brand.word + " account") +
-    '">onesa<span>' + esc(brand.word) + "</span></a>"
+    '">onesa<span>' + esc(brand.word.toLowerCase()) + "</span></a>"
   : '<a href="/account">' + brandMark(brand) + '<span class="brand-name">' + esc(brand.name) +
     (brand.product ? "<small>" + esc(brand.label || "Onesa account") + "</small>" : "") + "</span></a>";
 const page = (title, body, status = 200, wide = false, administration = false, resume = null, brand = currentBrand()) =>
@@ -206,8 +207,8 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .brand-mark svg { width: 22px; height: 22px; }
       .brand-name { display: grid; line-height: 1.15; }
       .brand-name small { font-weight: 500; font-size: .75rem; color: var(--label-ink); opacity: var(--label-opacity); letter-spacing: 0; }
-      header > a.wordmark { gap: 9px; font: 700 1.75rem/1 Arial, Helvetica, sans-serif; letter-spacing: -.07em; }
-      .wordmark span { font-size: .5625rem; font-weight: 700; line-height: 1; letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; border: 1px solid currentColor; padding: .35em .5em; }
+      header > a.wordmark { align-items: baseline; gap: 6px; font-size: 1.8rem; font-weight: 700; line-height: 1; letter-spacing: -.05em; }
+      .wordmark span { font-size: .875rem; font-weight: 450; letter-spacing: 0; white-space: nowrap; opacity: .85; }
       .brand-via { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--muted); }
 </style></head><body>
     ${brand.product ? '<div class="brand-band">' : ""}<header>${brandLogo(brand)}
