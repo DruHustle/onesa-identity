@@ -2,7 +2,7 @@ import * as oidc from "openid-client";
 import qrcode from "qrcode-generator";
 import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { accountAuthenticator, validAuthSession } from "./authenticator.js";
+import { accountAuthenticator, backupCodeCount, backupCodeInput, validAuthSession } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
 import { currentBrand, useBrand, withBrandScope } from "./brands.js";
 import {
@@ -211,6 +211,7 @@ const supportLine = (brand = currentBrand()) => brand.product === "pasofi"
   ? "PasoFi support: WhatsApp or call +263 715 092 221."
   : 'Onesa support: <a href="mailto:info@onesa.eu">info@onesa.eu</a>.';
 const deletionPath = "/account/delete";
+const backupCodesPath = "/account/backup-codes";
 const nextStep = (href, label) => '<p class="next"><a class="primary" href="' + esc(href) + '">' + esc(label) + "</a></p>";
 const stepExpired = (status = 400) => page("Sign-in took too long",
   "<p>For your security, this step only lasts a few minutes. Go back to the app or website you were signing in to and start again.</p>" +
@@ -293,6 +294,7 @@ const retryPath = (destination, origin) => {
     return factorRoute + "?return=" + encodeURIComponent(target.pathname + target.search + target.hash);
   if (target.pathname === deletionPath)
     return (target.searchParams.has("_reauth") ? "/confirm-sign-in" : "/login") + "?return=" + encodeURIComponent(deletionPath);
+  if (target.pathname === backupCodesPath) return "/verify-factor?return=" + encodeURIComponent(backupCodesPath);
   const invite = target.searchParams.get("invite");
   const tier = target.searchParams.get("enrollment");
   if (tier === "admin" || tier === "user") {
@@ -393,10 +395,20 @@ function authenticatorSetup(email, key) {
 // A person whose phone is lost has no other way in; say who can help.
 const lostAuthenticator = (brand = currentBrand()) =>
   '<details class="help"><summary>Lost your phone or authenticator app?</summary><p>' +
+  "If you saved backup codes, use one of them instead. Otherwise: " +
   (brand.product === "pasofi"
     ? "Contact PasoFi support (WhatsApp or call +263 715 092 221)."
     : 'Write to <a href="mailto:info@onesa.eu">info@onesa.eu</a> from your account\'s email address.') +
   " Once we've confirmed it's you, your authenticator is reset and you add a new one at your next sign-in.</p></details>";
+// Shown under the 6-digit code once an authenticator is set up.
+const backupEntry = (path, csrf, label) =>
+  '<details class="help backup-entry"><summary>Use a backup code instead</summary>' +
+  post(path, csrf, '<label>Backup code<input name="code" required maxlength="13" autocomplete="off" ' +
+    'autocapitalize="characters" spellcheck="false" pattern="[A-Za-z0-9 \\-]{10,13}"></label>' +
+    "<button>" + esc(label) + "</button>") + "</details>";
+const codeFeedback = code => '<p class="alert" role="alert">' + (backupCodeInput(code)
+  ? "That backup code didn’t work. Check it, or use another: each backup code works only once."
+  : "That code didn’t work. Codes change every 30 seconds: enter the one your app shows now.") + "</p>";
 async function sendVerificationEmail(verification, subject, accountClient) {
   const options = {
     method: "POST",
@@ -789,7 +801,8 @@ export function createApp(store, env, client = authClient(env)) {
         if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), flow.csrf))
           return isPasoFi ? page("Sign-in took too long", "<p>For your security, this step only lasts a few minutes. Sign in to PasoFi Staff again.</p>" +
             nextStep("https://pasofi.mobile.onesa.eu/#staff", "Back to PasoFi Staff"), 403) : stepExpired(403);
-        const outcome = authenticator.verifyPasoFi(browser, input.get("code") ?? "", now);
+        const submitted = input.get("code") ?? "";
+        const outcome = authenticator.verifyPasoFi(browser, submitted, now);
         if (outcome.status === "verified") {
           const next = new URL("/continue", env.issuer);
           next.searchParams.set("state", outcome.state);
@@ -819,7 +832,7 @@ export function createApp(store, env, client = authClient(env)) {
         }
         if (outcome.status === "limited") return page("Wait before trying again",
           '<p>Too many wrong codes were entered. For your security, wait ten minutes, then sign in again.</p>' + lostAuthenticator(), 429);
-        feedback = '<p class="alert" role="alert">That code didn\'t work. Codes change every 30 seconds: enter the one your app shows now.</p>';
+        feedback = codeFeedback(submitted);
       }
       return page(flow.setupKey ? (isPasoFi ? "Set up your PasoFi authenticator"
         : knownName ? "Set up your authenticator for " + knownName : "Set up your authenticator")
@@ -830,7 +843,7 @@ export function createApp(store, env, client = authClient(env)) {
         post(pasoFiFactorPath, flow.csrf,
           '<label>6-digit code<input name="code" required pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>' +
           '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>' +
-        (flow.setupKey ? "" : lostAuthenticator()), feedback ? 400 : 200);
+        (flow.setupKey ? "" : backupEntry(pasoFiFactorPath, flow.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
     }
     if (p === "/internal/signup-entry" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
@@ -935,6 +948,9 @@ export function createApp(store, env, client = authClient(env)) {
       // Account deletion asks the person to confirm who they are first.
       if ((returnUrl.origin === env.origin && returnUrl.pathname === deletionPath) || p === "/confirm-sign-in")
         destination = deletionPath;
+      // Creating backup codes needs a code from the app just before.
+      if (returnUrl.origin === env.origin && returnUrl.pathname === backupCodesPath && p === "/verify-factor")
+        destination = backupCodesPath;
       if (p === "/login" && returnUrl.origin === env.origin && returnUrl.pathname === "/account" &&
           returnUrl.searchParams.get("_signup") === "1") destination = "/account?_signup=1";
       const invitation = url.searchParams.get("invite");
@@ -1245,11 +1261,12 @@ export function createApp(store, env, client = authClient(env)) {
         const input = new URLSearchParams(await req.text());
         if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), session.csrf))
           return page("Code check expired", "<p>This page was open too long. Start the code check again from your account.</p>" + nextStep("/account#account-security", "Back to your account"), 403);
-        const result = authenticator.verify(token, sessionHash, session.id, input.get("code") ?? "", now);
+        const submitted = input.get("code") ?? "";
+        const result = authenticator.verify(token, sessionHash, session.id, submitted, now);
         if (result.status === "verified") return redirect(result.destination, [
           cookie("session", result.session, 1800), cookie("authenticator", "", 0),
         ]);
-        feedback = '<p class="alert" role="alert">That code didn\'t work. Codes change every 30 seconds: enter the one your app shows now.</p>';
+        feedback = codeFeedback(submitted);
       }
       return page(view.setupKey ? "Set up your authenticator" : "Enter your authenticator code",
         (view.setupKey ? "" : '<p>Open your authenticator app and enter the 6-digit code it shows for Onesa.</p>') +
@@ -1258,7 +1275,42 @@ export function createApp(store, env, client = authClient(env)) {
         '<div class="authenticator-verification">' + post("/account/authenticator", session.csrf,
           '<label>6-digit code<input name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>' +
           '<button class="primary">Verify and continue</button>') + '</div>' +
-        (view.setupKey ? "" : lostAuthenticator()), feedback ? 400 : 200);
+        (view.setupKey ? "" : backupEntry("/account/authenticator", session.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
+    }
+    if (p === backupCodesPath && ["GET", "POST"].includes(method)) {
+      if (!authenticator || !session || session.state !== "active")
+        return session ? page("Backup codes aren’t available", "<p>Backup codes are for people with an authenticator app.</p>" +
+          nextStep("/account#account-security", "Back to your account"), 403)
+          : redirect("/login?return=" + encodeURIComponent("/account#account-security"));
+      if (!authenticator.enrolled(session.id))
+        return page("Set up your authenticator first", "<p>Backup codes stand in for your authenticator app, so add the app first.</p>" +
+          nextStep("/verify-factor?return=%2Faccount%23account-security", "Set up an authenticator app"), 409);
+      const now = Date.now();
+      if (!freshFactor(session.mfa_at, now))
+        return page("Confirm it’s you", "<p>Enter a code from your authenticator app before creating backup codes.</p>" +
+          nextStep("/verify-factor?return=" + encodeURIComponent(backupCodesPath), "Enter an authenticator code"), 403);
+      if (method === "GET") {
+        const left = authenticator.backupCodesLeft(session.id);
+        return page("Backup codes",
+          "<p>Backup codes let you sign in when you don’t have your phone. Each one works once, in place of a 6-digit code.</p>" +
+          (left ? '<p class="muted">You have ' + left + " unused " + (left === 1 ? "code" : "codes") +
+            ". New codes replace them, so the old ones stop working.</p>" : "") +
+          post(backupCodesPath, session.csrf, '<button class="primary">' + (left ? "Create new backup codes" : "Create backup codes") + "</button>") +
+          '<p><a href="/account#account-security">Back to your account</a></p>');
+      }
+      const input = new URLSearchParams(await req.text());
+      if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), session.csrf))
+        return page("Reload your account", "<p>This page was open too long. Open backup codes again from your account.</p>" +
+          nextStep("/account#account-security", "Back to your account"), 403);
+      const codes = authenticator.createBackupCodes(session.id, now);
+      const response = page("Save your backup codes",
+        "<p>Save these " + backupCodeCount + " codes somewhere safe, such as a password manager or on paper. " +
+        "This is the only time they’re shown.</p>" +
+        '<ol class="backup-codes" style="columns:2 8.5rem;column-gap:1.5rem;white-space:nowrap;font-size:1.05rem;line-height:1.9;padding-left:1.6rem">' + codes.map(code => "<li><code>" + esc(code) + "</code></li>").join("") + "</ol>" +
+        '<p class="muted">Each code works once. Any backup codes you had before no longer work.</p>' +
+        nextStep("/account#account-security", "I’ve saved them"));
+      response.headers.set("referrer-policy", "no-referrer");
+      return response;
     }
     if (p === "/account/closure" && method === "GET")
       return redirect(session ? deletionPath : "/delete-account");
@@ -1347,6 +1399,7 @@ export function createApp(store, env, client = authClient(env)) {
         const products = productPanels(session);
         const active = session.state === "active";
         const enrolled = authenticator?.enrolled(session.id);
+        const backupLeft = enrolled ? authenticator.backupCodesLeft(session.id) : 0;
         const factorLink = "/verify-factor?return=%2Faccount%23account-security";
         return page(
           "Your account",
@@ -1360,7 +1413,11 @@ export function createApp(store, env, client = authClient(env)) {
             (authenticator
               ? '<div class="security-item"><h3>Authenticator app</h3>' + (enrolled
                 ? "<p>" + pill("active", "Set up") + '</p><p class="muted">You enter a code from it when you sign in to staff and administrator tools.</p>' +
-                  '<p><a class="text-action" href="' + factorLink + '">Test your authenticator</a></p>'
+                  '<p><a class="text-action" href="' + factorLink + '">Test your authenticator</a></p></div>' +
+                  '<div class="security-item"><h3>Backup codes</h3>' + (backupLeft
+                    ? '<p class="muted">' + backupLeft + " unused. Each one signs you in once if you don’t have your phone.</p>"
+                    : '<p class="muted">Create backup codes so you can still sign in if you lose your phone.</p>') +
+                  '<p><a class="text-action" href="' + backupCodesPath + '">' + (backupLeft ? "Create new backup codes" : "Create backup codes") + "</a></p>"
                 : "<p>" + pill("none", "Not set up") + '</p><p class="muted">Staff and administrators need one to sign in.</p>' +
                   '<p><a class="text-action" href="' + factorLink + '">Set up an authenticator app</a></p>') + "</div>"
               : '<p><a class="text-action" href="' + factorLink + '">Set up or verify a second factor</a></p>') +

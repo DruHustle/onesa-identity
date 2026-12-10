@@ -158,6 +158,12 @@ export function openStore(path, { existingOnly = false } = {}) {
       id TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
       ciphertext TEXT NOT NULL, last_counter INTEGER NOT NULL, enrolled_at INTEGER NOT NULL
     );
+    -- One-time backup codes, stored as keyed hashes (see authenticator.js).
+    CREATE TABLE IF NOT EXISTS account_backup_codes(
+      id TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+      code_hash TEXT NOT NULL, created_at INTEGER NOT NULL, used_at INTEGER,
+      PRIMARY KEY(id, code_hash)
+    );
     CREATE TABLE IF NOT EXISTS account_authenticator_flows(
       hash TEXT PRIMARY KEY,
       session_hash TEXT NOT NULL REFERENCES sessions ON DELETE CASCADE,
@@ -661,6 +667,7 @@ export function openStore(path, { existingOnly = false } = {}) {
       run("DELETE FROM staff_factor_sessions WHERE id=?", id);
       run("DELETE FROM account_authenticator_limits WHERE id=?", id);
       run("DELETE FROM account_authenticators WHERE id=?", id);
+      run("DELETE FROM account_backup_codes WHERE id=?", id);
       run("DELETE FROM recovery_limit WHERE id=?", id);
       run("DELETE FROM links WHERE id=?", id);
       run("DELETE FROM invites WHERE email=? COLLATE NOCASE", account.email);
@@ -681,6 +688,7 @@ export function openStore(path, { existingOnly = false } = {}) {
       check(account && account.revision === revision, "Account changed; reload before editing");
       check(one("SELECT 1 FROM account_authenticators WHERE id=?", id), "This account has no authenticator to reset");
       run("DELETE FROM account_authenticators WHERE id=?", id);
+      run("DELETE FROM account_backup_codes WHERE id=?", id);
       run("DELETE FROM account_authenticator_limits WHERE id=?", id);
       run("DELETE FROM staff_factor_sessions WHERE id=?", id);
       run("DELETE FROM pasofi_authenticator_flows WHERE id=?", id);
