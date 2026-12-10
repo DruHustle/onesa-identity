@@ -39,8 +39,11 @@ const readCookie = (req, key) =>
     .split(/;\s*/)
     .find((c) => c.startsWith("__Host-onesa-" + key + "="))
     ?.split("=")[1] ?? "";
+// The Account site itself uses the device's own typeface, like Company Portal;
+// pages reached from a product keep that product's type.
+const systemFont = "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif";
 const brandVariables = brand => Object.entries({
-  font: brand.font, bg: brand.bg, surface: brand.surface, ink: brand.ink, heading: brand.heading, muted: brand.muted,
+  font: brand.product ? brand.font : systemFont, bg: brand.bg, surface: brand.surface, ink: brand.ink, heading: brand.heading, muted: brand.muted,
   line: brand.line, field: brand.field, soft: brand.soft, tint: brand.tint, accent: brand.accent,
   "accent-hover": brand.accentHover, "on-accent": brand.onAccent, link: brand.link, focus: brand.focus,
   "header-bg": brand.headerBg, "header-ink": brand.headerInk, "header-line": brand.headerLine, top: brand.top, radius: brand.radius,
@@ -66,7 +69,7 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       header img { width: 36px; height: 36px; }
       main { margin: auto; max-width: 38rem; padding: clamp(22px, 5vw, 36px); background: var(--surface); border: 1px solid var(--line); border-top: 4px solid var(--top); border-radius: 18px; box-shadow: 0 16px 48px rgba(16, 43, 41, .08); overflow-wrap: anywhere; }
       main.wide { max-width: 68rem; }
-      h1 { margin: 0 0 16px; color: var(--heading); font-size: clamp(1.75rem, 5vw, 2.25rem); line-height: 1.12; letter-spacing: -.045em; }
+      h1 { margin: 0 0 16px; color: var(--heading); font-size: clamp(1.75rem, 5vw, 2.25rem); line-height: 1.15; letter-spacing: -.02em; text-wrap: balance; }
       h2 { margin: 1.5rem 0 .5rem; font-size: 1.25rem; }
       p { margin: 0 0 1rem; }
       .muted { color: var(--muted); }
@@ -156,6 +159,8 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       input, select, button, .primary { max-width: 100%; min-height: 44px; padding: .55rem .75rem; font: inherit; border: 1px solid var(--field); border-radius: 10px; background: var(--surface); color: var(--ink); }
       button, .primary { border-radius: var(--radius); }
       button, .primary { cursor: pointer; }
+      button:not(.primary) { border-color: var(--accent); color: var(--link); font-weight: 600; }
+      button:not(.primary):hover { background: var(--tint); }
       .primary { display: inline-flex; align-items: center; background: var(--accent); border-color: var(--accent); color: var(--on-accent); text-decoration: none; }
       .primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
       :is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
