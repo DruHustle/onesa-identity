@@ -32,6 +32,8 @@ if [ "${1:-}" = off ]; then
   exit 0
 fi
 
+docker exec onesa-identity-production-identity-1 test -f /app/src/mail.js || {
+  echo "The running Identity release can't send mail yet. Deploy the release with mail support first." >&2; exit 1; }
 read -rsp "Paste the Resend API key for Onesa Identity (it won't show): " value; echo
 [[ $value =~ ^re_[A-Za-z0-9_]{8,200}$ ]] || { echo "That doesn't look like a Resend API key (re_...). Nothing changed." >&2; exit 1; }
 BACKUP=$(mktemp -d /root/identity-mail-setup-XXXX)
