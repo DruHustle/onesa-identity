@@ -159,6 +159,8 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .primary { display: inline-flex; align-items: center; background: var(--accent); border-color: var(--accent); color: var(--on-accent); text-decoration: none; }
       .primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
       :is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+      .fallback { visibility: hidden; animation: reveal-fallback 0s 10s forwards; }
+      @keyframes reveal-fallback { to { visibility: visible; } }
     
       .brand-band { margin: -24px calc(-1 * clamp(16px, 5vw, 64px)) 28px; padding: 14px clamp(16px, 5vw, 64px); background: var(--header-bg); border-bottom: 1px solid var(--header-line); }
       .brand-band header { margin-bottom: 0; padding: 0; border: 0; }
@@ -685,9 +687,14 @@ export function createApp(store, env, client = authClient(env)) {
           if (!outcome.receipt) {
             // Chromium applies the verification form's CSP to its HTTP
             // redirects. A new document starts the provider return as a GET.
+            // The continue URL works once. A click while the automatic return
+            // is still loading opens it a second time, and Auth0's error page
+            // then replaces the app's answer. The link stays hidden until the
+            // automatic return has had ten seconds.
             const response = page("Returning to " + productName,
-              '<p>Your authenticator was verified.</p>' +
-              '<a class="primary" rel="noreferrer" href="' + esc(next.href) + '">Continue to ' + esc(productName) + '</a>',
+              '<p role="status">Your authenticator was verified. Taking you back to ' + esc(productName) + '.</p>' +
+              '<div class="fallback"><p class="muted">Still on this page?</p>' +
+              '<a class="primary" rel="noreferrer" href="' + esc(next.href) + '">Continue to ' + esc(productName) + '</a></div>',
               200, false, false, next.href);
             response.headers.set("referrer-policy", "no-referrer");
             response.headers.append("set-cookie", cookie("pasofi-authenticator", "", 0));
