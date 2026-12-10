@@ -1,0 +1,59 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { openStore } from "../src/store.js";
+import { createApp } from "../src/web.js";
+import { brandedProducts, productBrand, withBrandScope } from "../src/brands.js";
+import { emailLook, emailTemplates } from "../auth0/branding/emails.js";
+
+const env = { origin: "https://account.onesa.test", issuer: "https://auth.onesa.test/", clientId: "c", policyKey: "k",
+  connection: "x", resources: new Map(), registrationReturns: new Map() };
+const app = createApp(openStore(":memory:"), env, {});
+const render = path => withBrandScope(async () => (await app(new Request(env.origin + path))).text());
+const header = html => html.match(/<header>[\s\S]*?<\/header>/)[0];
+
+const luminance = hex => {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+test("the Account header is the Onesa lockup: mark, onesa, then a small account", async () => {
+  const top = header(await render("/"));
+  assert.match(top, /<a href="\/account" class="lockup" aria-label="Onesa Account"><img src="[^"]+" alt="" width="32" height="32">/);
+  assert.match(top, /<span class="lockup-text" aria-hidden="true">onesa<span class="lockup-product">account<\/span><\/span><\/a>/);
+  assert.doesNotMatch(top, /brand-name|<small>/);
+});
+
+test("pages in a product's context show that product's name, and Company Portal shows onesa UG", async () => {
+  const farmer = header(await render("/access?product=farmer&role=administrator"));
+  assert.match(farmer, /aria-label="Onesa Smart Farmer"><span class="brand-mark" aria-hidden="true">F<\/span>/);
+  assert.match(farmer, />onesa<span class="lockup-product">smart farmer<\/span>/);
+  assert.match(header(await render("/access?product=pasofi&role=agent")), /aria-label="Onesa PasoFi">[\s\S]*>onesa<span class="lockup-product">pasofi</);
+  const portal = header(await render("/access?product=portal&role=administrator"));
+  assert.match(portal, /aria-label="Onesa UG"><span class="lockup-text" aria-hidden="true">onesa<span class="lockup-ug">UG<\/span>/);
+  assert.doesNotMatch(portal, /brand-mark|lockup-product/);
+});
+
+test("every product name is lowercase without Onesa, and its tint passes AA on its header", () => {
+  const onesa = { word: "account", wordInk: "#0B725E", headerBg: "#F5F8F7" };
+  for (const [product, brand] of [["onesa", onesa], ...brandedProducts().map(p => [p, productBrand(p)])]) {
+    if (brand.lockup === "ug") continue;
+    assert.equal(brand.word, brand.word.toLowerCase(), product);
+    assert.doesNotMatch(brand.word, /onesa/, product);
+    assert.ok(contrast(brand.wordInk, brand.headerBg) >= 4.5,
+      product + " " + brand.wordInk + " on " + brand.headerBg + " is " + contrast(brand.wordInk, brand.headerBg).toFixed(2));
+  }
+});
+
+test("account emails carry the lockup as text, without the old tagline", () => {
+  for (const t of emailTemplates()) {
+    assert.match(t.body, /letter-spacing:-0\.03em;white-space:nowrap">onesa/);
+    assert.match(t.body, /color:\{\{ e_wordInk \}\}">\{\{ e_word \}\}<\/span>/);
+    assert.match(t.body, />UG<\/span>/);
+    assert.doesNotMatch(t.body, /e_label/);
+  }
+  const look = emailLook(null);
+  assert.equal(look.word, "account");
+  assert.ok(contrast(look.wordInk, look.headerBg) >= 4.5);
+});
