@@ -202,6 +202,7 @@ const page = (title, body, status = 200, wide = false, administration = false, r
 const supportLine = (brand = currentBrand()) => brand.product === "pasofi"
   ? "PasoFi support: WhatsApp or call +263 715 092 221."
   : 'Onesa support: <a href="mailto:info@onesa.eu">info@onesa.eu</a>.';
+const deletionPath = "/account/delete";
 const nextStep = (href, label) => '<p class="next"><a class="primary" href="' + esc(href) + '">' + esc(label) + "</a></p>";
 const stepExpired = (status = 400) => page("Sign-in took too long",
   "<p>For your security, this step only lasts a few minutes. Go back to the app or website you were signing in to and start again.</p>" +
@@ -282,6 +283,8 @@ const retryPath = (destination, origin) => {
   target.searchParams.delete("_factor_primary");
   if (factorRoute === "/step-up" || factorRoute === "/verify-factor")
     return factorRoute + "?return=" + encodeURIComponent(target.pathname + target.search + target.hash);
+  if (target.pathname === deletionPath)
+    return (target.searchParams.has("_reauth") ? "/confirm-sign-in" : "/login") + "?return=" + encodeURIComponent(deletionPath);
   const invite = target.searchParams.get("invite");
   const tier = target.searchParams.get("enrollment");
   if (tier === "admin" || tier === "user") {
@@ -383,7 +386,7 @@ function authenticatorSetup(email, key) {
 const lostAuthenticator = (brand = currentBrand()) =>
   '<details class="help"><summary>Lost your phone or authenticator app?</summary><p>' +
   (brand.product === "pasofi"
-    ? "Ask a PasoFi administrator or PasoFi support (WhatsApp or call +263 715 092 221) to reset it."
+    ? "Contact PasoFi support (WhatsApp or call +263 715 092 221)."
     : 'Write to <a href="mailto:info@onesa.eu">info@onesa.eu</a> from your account\'s email address.') +
   " Once we've confirmed it's you, your authenticator is reset and you add a new one at your next sign-in.</p></details>";
 async function sendVerificationEmail(verification, subject, accountClient) {
@@ -415,6 +418,42 @@ async function sendVerificationEmail(verification, subject, accountClient) {
   });
   return job.ok;
 }
+// Removes the person's Auth0 user once their deletion request is being
+// processed. It needs the delete:users scope on the verification client.
+async function deleteAuth0User(verification, subject) {
+  const options = { redirect: "error", signal: AbortSignal.timeout(5000) };
+  const response = await fetch(verification.origin + "/oauth/token", {
+    ...options,
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      grant_type: "client_credentials",
+      audience: verification.origin + "/api/v2/",
+      scope: "delete:users",
+      client_id: verification.clientId,
+      client_secret: verification.clientSecret,
+    }),
+  });
+  if (!response.ok) return false;
+  const { access_token, token_type, scope } = await response.json();
+  if (typeof access_token !== "string" || !/^[A-Za-z0-9._~-]{16,16384}$/.test(access_token) ||
+      typeof token_type !== "string" || token_type.toLowerCase() !== "bearer" ||
+      (typeof scope === "string" && !scope.split(" ").includes("delete:users")))
+    return false;
+  const removed = await fetch(verification.origin + "/api/v2/users/" + encodeURIComponent(subject), {
+    ...options,
+    method: "DELETE",
+    headers: { authorization: "Bearer " + access_token },
+  });
+  // 404: already gone, which is the outcome we want.
+  return removed.status === 204 || removed.status === 404;
+}
+const longDate = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
+const deletionWindow = 30 * 86400000;
+const deletionStepName = target => target === "auth0" ? "Onesa sign-in (Auth0)" : adminProductName(target);
+const deletionContact = (brand = currentBrand()) =>
+  'Email <a href="mailto:info@onesa.eu">info@onesa.eu</a> from your account\'s email address' +
+  (brand.product === "pasofi" ? ", or contact PasoFi support (WhatsApp or call +263 715 092 221)" : "");
 export function authClient(env, transport) {
   let configured;
   async function get() {
@@ -452,6 +491,7 @@ export function authClient(env, transport) {
 }
 function factorAge(destination, origin) {
   const params = new URL(destination, origin).searchParams;
+  if (params.has("_reauth")) return { maxAge: 300 };
   if (!params.has("_factor")) return {};
   return { maxAge: params.get("_factor_primary") === "reuse" ? 1800 : 300 };
 }
@@ -462,6 +502,11 @@ export function createApp(store, env, client = authClient(env)) {
   const sessionLookup = `SELECT s.*,a.email,a.status AS state FROM sessions s JOIN accounts a USING(id)
     WHERE hash=? AND expires>? AND a.status IN ('active','pending')`;
   const returns = env.registrationReturns ?? new Map();
+  // Deleting the account needs an authenticator code or a password entered
+  // again within the last 5 minutes in this browser session.
+  const deletionVerified = session => freshFactor(session.mfa_at, Date.now()) ||
+    Boolean(store.one("SELECT 1 FROM recent_sign_ins WHERE session_hash=? AND signed_in_at>?",
+      session.hash, Date.now() - 300000));
   // "Open <product>" goes to the product itself; deployments without a
   // launch registry keep their reviewed return URL.
   const launchLink = (product, tier) => env.productLinks?.get(launchKey(product, tier)) ??
@@ -860,6 +905,7 @@ export function createApp(store, env, client = authClient(env)) {
       "/register",
       "/step-up",
       "/verify-factor",
+      "/confirm-sign-in",
     ].includes(p);
     if (login && method === "GET") {
       const token = secret(),
@@ -878,6 +924,9 @@ export function createApp(store, env, client = authClient(env)) {
       if (access) destination = access.path;
       if (returnUrl.origin === env.origin && returnUrl.pathname === "/account" && accountSections.has(returnUrl.hash))
         destination += returnUrl.hash;
+      // Account deletion asks the person to confirm who they are first.
+      if ((returnUrl.origin === env.origin && returnUrl.pathname === deletionPath) || p === "/confirm-sign-in")
+        destination = deletionPath;
       if (p === "/login" && returnUrl.origin === env.origin && returnUrl.pathname === "/account" &&
           returnUrl.searchParams.get("_signup") === "1") destination = "/account?_signup=1";
       const invitation = url.searchParams.get("invite");
@@ -952,6 +1001,11 @@ export function createApp(store, env, client = authClient(env)) {
         target.searchParams.set("_factor", p);
         if (reuse) target.searchParams.set("_factor_primary", "reuse");
         destination = target.pathname + target.search + target.hash;
+      }
+      if (p === "/confirm-sign-in") {
+        params.prompt = "login";
+        params.max_age = "0";
+        destination += "?_reauth=1";
       }
       const location = await client.authorize(params);
       // A first signup can wait for the inbox inside the hosted transaction.
@@ -1043,6 +1097,8 @@ export function createApp(store, env, client = authClient(env)) {
         return verificationPage(flow.destination, env, "required");
       const target = new URL(flow.destination, env.origin);
       const requiresFactor = target.searchParams.has("_factor");
+      const confirmsSignIn = target.searchParams.has("_reauth");
+      target.searchParams.delete("_reauth");
       target.searchParams.delete("_factor");
       target.searchParams.delete("_factor_primary");
       const now = Date.now();
@@ -1104,6 +1160,12 @@ export function createApp(store, env, client = authClient(env)) {
           now + 1800000,
           factorVerified ? factor : 0,
         );
+        // The password counts as just entered only if Auth0 asked for it
+        // during this very flow (prompt=login, max_age=0).
+        const signedInAt = identity.auth_time * 1000;
+        if (confirmsSignIn && Number.isSafeInteger(identity.auth_time) &&
+            signedInAt >= startedAt && signedInAt <= now + 60000)
+          store.run("INSERT INTO recent_sign_ins VALUES(?,?)", digest(session), now);
       });
       if (accessRequest?.role === "agent") target.searchParams.delete("invite");
       const cookies = [cookie("session", session, 1800)];
@@ -1190,9 +1252,65 @@ export function createApp(store, env, client = authClient(env)) {
           '<button class="primary">Verify and continue</button>') + '</div>' +
         (view.setupKey ? "" : lostAuthenticator()), feedback ? 400 : 200);
     }
-    if (p === "/account/closure" && method === "GET") {
-      const destination = "/account#account-closure";
-      return redirect(session ? destination : "/login?return=" + encodeURIComponent(destination));
+    if (p === "/account/closure" && method === "GET")
+      return redirect(session ? deletionPath : "/delete-account");
+    // Public, so app stores and people who can't sign in can read how
+    // deletion works before (or instead of) signing in.
+    if (p === "/delete-account" && method === "GET") {
+      // ?product=pasofi (for example) shows the page in that app's look.
+      useBrand(url.searchParams.get("product"));
+      return page("Delete your Onesa account",
+        '<p>One Onesa account signs you in to PasoFi, Onesa Mobile, Smart Farmer and every other app by Onesa UG. ' +
+        "Deleting it ends your access to all of them.</p>" +
+        '<h2>How to delete it</h2><ol class="steps">' +
+        "<li>Sign in to your Onesa account.</li>" +
+        "<li>Confirm it’s you: enter your password again, or a code from your authenticator app if you use one.</li>" +
+        "<li>Check the apps that will lose access, then choose <strong>Delete my account</strong>.</li></ol>" +
+        "<h2>What is deleted</h2><ul>" +
+        "<li>Your sign-in, email address and password</li>" +
+        "<li>Your access to every Onesa app</li>" +
+        "<li>Your profile and data in each app, unless the law requires us to keep it</li></ul>" +
+        "<h2>What we keep</h2><ul>" +
+        "<li>Records the law requires us to keep, such as invoices and payments, for as long as the law requires</li>" +
+        "<li>A security record that the account existed and was deleted, which protects against fraud and abuse</li></ul>" +
+        "<p>We finish within 30 days of your request.</p>" +
+        "<p>Can’t sign in? " + deletionContact() + ", and we’ll delete it for you.</p>" +
+        nextStep(session ? deletionPath : "/login?return=" + encodeURIComponent(deletionPath),
+          session ? "Continue to delete your account" : "Sign in to delete your account"));
+    }
+    if (p === deletionPath && method === "GET") {
+      if (!session) return redirect("/login?return=" + encodeURIComponent(deletionPath));
+      if (store.activeGrant(session.id, "identity")?.role === "administrator")
+        return page("Hand over administration first",
+          "<p>You’re an Onesa account administrator. Ask another administrator to take over before you delete your account.</p>" +
+          nextStep("/account", "Back to your account"), 409);
+      if (!deletionVerified(session)) {
+        const enrolled = authenticator?.enrolled(session.id);
+        return page("Confirm it’s you",
+          '<p class="muted">Signed in as <strong><!--email_off-->' + esc(session.email) + "<!--/email_off--></strong></p>" +
+          (enrolled
+            ? "<p>Before you delete your account, enter a code from your authenticator app.</p>" +
+              nextStep("/verify-factor?return=" + encodeURIComponent(deletionPath), "Enter an authenticator code") + lostAuthenticator()
+            : "<p>Before you delete your account, enter your password again.</p>" +
+              nextStep("/confirm-sign-in?return=" + encodeURIComponent(deletionPath), "Enter your password")) +
+          '<p><a href="/account">Keep my account</a></p>');
+      }
+      const affected = [...new Set(store.all(
+        "SELECT product FROM grants WHERE id=? AND status IN ('active','pending') ORDER BY product", session.id,
+      ).map(grant => adminProductName(grant.product)))];
+      return page("Delete your account",
+        '<p class="muted">Signed in as <strong><!--email_off-->' + esc(session.email) + "<!--/email_off--></strong></p>" +
+        (affected.length
+          ? "<p>You’ll lose access to:</p><ul>" + affected.map(name => "<li>" + esc(name) + "</li>").join("") + "</ul>"
+          : "<p>You don’t use any Onesa apps with this account yet.</p>") +
+        "<p>You’re signed out straight away. We finish deleting your data within 30 days. " +
+        "This can’t be undone: you can create a new account later, but your history won’t come back.</p>" +
+        post(deletionPath, session.csrf,
+          '<label class="confirm" style="display:flex;align-items:flex-start;gap:.65rem;margin:0 0 1rem">' +
+          '<input type="checkbox" name="confirm" value="DELETE" required style="flex:none;width:1.4rem;height:1.4rem;min-height:0;margin:.15rem 0 0;padding:0">' +
+          "<span>I understand that my Onesa account and my access to these apps will be deleted</span></label>" +
+          '<div class="actions"><button class="primary" style="background:#A3242F;border-color:#A3242F;color:#fff">Delete my account</button>' +
+          '<a href="/account">Keep my account</a></div>'));
     }
     if (p === "/" || p === "/account" || p === "/admin") {
       if (method !== "GET") return new Response(null, { status: 405 });
@@ -1245,13 +1363,10 @@ export function createApp(store, env, client = authClient(env)) {
                   "<button>Email me a reset link</button>",
                 )
               : '<p class="muted">Use “Forgot password” on the sign-in screen to choose a new password.</p>') + "</div>" +
-            '</section><section class="account-panel" aria-labelledby="account-closure"><h2 id="account-closure">Account closure</h2>' +
-            '<details><summary>Close your account</summary>' +
-            '<p>Closure immediately suspends access and starts account and product-data cleanup. Onesa verifies cleanup separately and retains records as required by law.</p>' +
-            post("/account/delete", session.csrf,
-              '<div class="actions"><label>Type DELETE to confirm<input name="confirm" required autocomplete="off" spellcheck="false"></label>' +
-              '<button>Request account closure</button></div>') +
-            '</details></section></div></div><div class="account-footer">' +
+            '</section><section class="account-panel" aria-labelledby="account-closure"><h2 id="account-closure">Delete your account</h2>' +
+            '<p class="muted">This ends your access to every Onesa app. You confirm it’s you first, and we finish within 30 days.</p>' +
+            '<p><a class="text-action" href="' + deletionPath + '">Delete your account</a></p>' +
+            '</section></div></div><div class="account-footer">' +
             post("/logout", session.csrf, "<button>Sign out</button>") + '</div>',
           200, true, ["identity", platformGrant].some(product => store.activeGrant(session.id, product)?.role === "administrator"),
         );
@@ -1298,16 +1413,21 @@ export function createApp(store, env, client = authClient(env)) {
         store.requestAccess(session.id, ...requested);
         return redirect("/account");
       }
-      if (p === "/account/delete") {
+      if (p === deletionPath) {
         if (form.getAll("confirm").length !== 1 || form.get("confirm") !== "DELETE")
-          return page("Confirmation required", "Enter DELETE exactly to request account closure.", 400);
-        if (!freshFactor(session.mfa_at, Date.now()))
-          return page("Verify your identity",
-            '<p>Recent multi-factor verification is required before closing your account.</p>' +
-            '<a href="/verify-factor?return=%2Faccount%23account-closure">Verify a second factor</a>', 403);
-        store.requestDeletion(session.id);
-        const result = page("Account closure requested",
-          "<p>Your account access has been suspended. Your request is recorded for credential-provider and product-data cleanup. Some records may be retained where required by law. The request is not yet confirmation of complete erasure.</p>");
+          return page("Tick the box to confirm", "<p>To delete your account, tick the box that confirms you understand what happens.</p>" +
+            nextStep(deletionPath, "Back to account deletion"), 400);
+        if (!deletionVerified(session))
+          return page("Confirm it’s you first", "<p>It’s been more than 5 minutes since you confirmed it’s you. Confirm again, then delete your account.</p>" +
+            nextStep(deletionPath, "Confirm it’s you"), 403);
+        const method = freshFactor(session.mfa_at, Date.now()) ? "authenticator" : "password";
+        const request = store.requestDeletion(session.id, method);
+        const result = page("We’re deleting your account",
+          "<p>Request received on " + esc(longDate.format(request.requestedAt)) + ". Reference <strong>" + esc(request.reference) + "</strong>.</p>" +
+          "<p>You’re signed out and can no longer use Onesa apps with this account.</p>" +
+          "<p>We finish deleting your data by <strong>" + esc(longDate.format(request.requestedAt + deletionWindow)) + "</strong>. " +
+          "Records the law requires us to keep, such as invoices, stay for as long as the law requires.</p>" +
+          "<p>Changed your mind or have a question? " + deletionContact() + " and quote your reference.</p>");
         result.headers.append("set-cookie", cookie("session", "", 0));
         result.headers.append("set-cookie", cookie("registration", "", 0));
         return result;
@@ -1526,6 +1646,13 @@ export function createApp(store, env, client = authClient(env)) {
               (grants.some(grant => grant.product === platformGrant && grant.status === "active")
                 ? '<button name="status" value="revoked">Remove platform administrator</button>'
                 : '<button name="status" value="active">Grant platform administrator</button>')) : "") +
+          (authenticator?.enrolled(user.id) && session.id !== user.id
+            ? '<details class="admin-panel admin-form"><summary>Reset authenticator</summary><div class="admin-panel-body">' +
+              "<p>Only after you’ve confirmed who’s asking, for example by calling a number you already have for them. " +
+              "They’re signed out now and set up a new authenticator at their next sign-in.</p>" +
+              post("/admin/change", session.csrf, base + hidden("kind", "authenticator-reset") +
+                "<button>Reset authenticator</button>") + "</div></details>"
+            : "") +
           '<details class="admin-panel admin-form"><summary>Manage account status</summary><div class="admin-panel-body">' +
           post("/admin/change", session.csrf, base + hidden("kind", "status") +
             '<label>Account status<select name="status">' +
@@ -1539,6 +1666,45 @@ export function createApp(store, env, client = authClient(env)) {
           "</div></details></div></details></li>";
         (reviewCount ? pendingAccounts : otherAccounts).push(account);
       }
+      const now = Date.now();
+      const deletions = store.deletionQueue().map(request => {
+        const due = request.requested_at + deletionWindow;
+        const days = Math.ceil(Math.abs(due - now) / 86400000);
+        const clock = due >= now
+          ? pill("pending", days + (days === 1 ? " day left" : " days left"))
+          : pill("rejected", "Overdue by " + days + (days === 1 ? " day" : " days"));
+        const done = request.steps.every(step => step.status === "completed");
+        const steps = request.steps.map(step => {
+          const label = { pending: "To do", completed: "Done", failed: "Failed" }[step.status];
+          const row = '<div class="admin-identity"><strong>' + esc(deletionStepName(step.target)) + "</strong>" +
+            (step.receipt ? '<span class="muted">' + esc(step.receipt) + "</span>" : "") + "</div>" +
+            pill(step.status === "completed" ? "active" : step.status === "failed" ? "rejected" : "pending", label);
+          if (step.status === "completed") return '<li class="admin-row">' + row + "</li>";
+          const auth0 = step.target === "auth0" && env.verification
+            ? post("/admin/change", session.csrf, hidden("kind", "deletion-auth0") + hidden("id", request.id) +
+                "<button>Remove Auth0 sign-in</button>")
+            : "";
+          return '<li class="admin-row">' + row + auth0 +
+            '<details class="admin-panel admin-form"><summary>Record outcome</summary><div class="admin-panel-body">' +
+            post("/admin/change", session.csrf, hidden("kind", "deletion-step") + hidden("id", request.id) +
+              hidden("target", step.target) +
+              '<label>Note (what was removed, or why it failed)<input name="receipt" maxlength="500" autocomplete="off"></label>' +
+              '<div class="admin-actions"><button name="status" value="completed">Mark done</button>' +
+              '<button name="status" value="failed">Mark failed</button></div>') + "</div></details></li>";
+        }).join("");
+        return '<li><details class="admin-account"><summary><strong>' + adminEmail(request.email) +
+          '</strong><span class="admin-account-meta">' + pill("pending", request.reference) + clock + "</span></summary>" +
+          '<div class="admin-account-body"><p class="muted">Requested ' + esc(longDate.format(request.requested_at)) +
+          " · finish by " + esc(longDate.format(due)) + " · confirmed with " +
+          (request.method === "password" ? "password" : "authenticator") + "</p>" +
+          '<ul class="admin-list">' + steps + "</ul>" +
+          (done
+            ? post("/admin/change", session.csrf, hidden("kind", "deletion-finish") + hidden("id", request.id) +
+                "<p>Every step is done. Finishing removes the email address, sign-in links and authenticator Onesa Identity holds. The security log is kept.</p>" +
+                '<button class="primary">Finish deletion</button>')
+            : '<p class="muted">Mark each step done once that app (or Auth0) has deleted the person’s data, then finish the deletion.</p>') +
+          "</div></details></li>";
+      }).join("");
       const history = store.all("SELECT * FROM audit ORDER BY seq DESC LIMIT 100").map(event => {
         const date = new Date(event.at);
         const action = ["shared-registration", "product-administrator-request", "review"].includes(event.action) &&
@@ -1558,6 +1724,7 @@ export function createApp(store, env, client = authClient(env)) {
             '<label>Invitation email<input type="email" required name="email"></label><button>Create invitation</button>') +
           "</div></details></div>" +
           (id || search ? '<a href="/admin">Show all accounts</a>' : "") +
+          (deletions ? '<section id="deletion-requests"><h2>Deletion requests</h2><ul class="admin-list">' + deletions + "</ul></section>" : "") +
           (pendingAccounts.length ? '<section><h2>Pending requests</h2><ul class="admin-list">' + pendingAccounts.join("") + "</ul></section>" : "") +
           (otherAccounts.length ? "<section><h2>" + (pendingAccounts.length ? "Other accounts" : "Accounts") +
             '</h2><ul class="admin-list">' + otherAccounts.join("") + "</ul></section>" : "") +
@@ -1581,6 +1748,34 @@ export function createApp(store, env, client = authClient(env)) {
     if (p === "/admin/change" && method === "POST") {
       const scope = scopeProduct;
       const kind = form.get("kind");
+      if (["deletion-step", "deletion-auth0", "deletion-finish", "authenticator-reset"].includes(kind)) {
+        if (scope || !globalAdministrator) return new Response(null, { status: 403 });
+        const target = form.get("id") || "";
+        if (kind === "authenticator-reset") {
+          store.resetAuthenticator(session.id, target, Number(form.get("revision")));
+          return redirect("/admin?id=" + encodeURIComponent(target));
+        }
+        if (kind === "deletion-step")
+          store.deletionStep(session.id, target, form.get("target"), form.get("status"), form.get("receipt"));
+        if (kind === "deletion-finish") store.finishDeletion(session.id, target);
+        if (kind === "deletion-auth0") {
+          const request = store.deletionQueue().find(entry => entry.id === target);
+          if (!request || !env.verification) throw new Rejected("This deletion request is already finished or doesn't exist");
+          const subjects = store.all("SELECT subject FROM links WHERE id=? AND issuer=?", target, env.issuer)
+            .map(link => link.subject);
+          let removed = true;
+          for (const subject of subjects)
+            removed = removed && await deleteAuth0User(env.verification, subject).catch(() => false);
+          if (!removed)
+            return page("Auth0 didn’t remove the sign-in",
+              "<p>Onesa Identity isn’t allowed to delete Auth0 users yet, or Auth0 didn’t answer. " +
+              "Delete the user in the Auth0 dashboard (User Management → Users), then mark this step done.</p>" +
+              nextStep("/admin#deletion-requests", "Back to deletion requests"), 502);
+          store.deletionStep(session.id, target, "auth0", "completed",
+            subjects.length ? "Auth0 user deleted by Onesa Identity" : "No Auth0 sign-in was linked");
+        }
+        return redirect("/admin#deletion-requests");
+      }
       if (["product-administrator-review", "product-staff-review"].includes(kind) && scope) {
         store.change(session.id, form.get("id"), Number(form.get("revision")), {
           kind,
