@@ -1341,7 +1341,10 @@ export function createApp(store, env, client = authClient(env)) {
       const pending = saved.some(([, status]) => status === "pending");
       // Staff access that was removed or declined can be asked for again.
       const ended = staff && saved.some(([, status]) => ["revoked", "rejected"].includes(status));
-      return page(title,
+      // Name the account this request belongs to, with a way to switch.
+      const signedInAs = '<div class="actions"><p class="muted">Signed in as <strong><!--email_off-->' + esc(session.email) +
+        '<!--/email_off--></strong></p>' + post("/logout", session.csrf, "<button>Use a different account</button>") + "</div>";
+      return page(title, signedInAs +
         (saved.length ? '<ul class="status-list">' + saved.map(([scope, status]) => "<li>" +
           (statuses.length > 1 ? "<strong>" + esc(adminProductName(scope)) + "</strong> " : "") +
           pill(status, accessLabels[status]) + "</li>").join("") + "</ul>" : explain) +
