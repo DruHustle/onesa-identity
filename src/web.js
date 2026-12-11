@@ -1451,7 +1451,7 @@ export function createApp(store, env, client = authClient(env)) {
         const suffix = invite && /^[\w-]{43}$/.test(invite) ? "?invite=" + encodeURIComponent(invite) : "";
         const signedOut = readCookie(req, "signed-out") === "1";
         const landing = page(
-          "Sign in",
+          "One account, all of Onesa",
           (signedOut ? '<p class="notice" role="status">You’re signed out of your Onesa account on this device.</p>' : "") +
           '<p>One Onesa account signs you in to every Onesa product. Sign in to see the products you use, ' +
           'ask for access to another, manage your password and authenticator, or delete your account.</p>' +
@@ -1468,7 +1468,7 @@ export function createApp(store, env, client = authClient(env)) {
         const backupLeft = enrolled ? authenticator.backupCodesLeft(session.id) : 0;
         const factorLink = "/verify-factor?return=%2Faccount%23account-security";
         return page(
-          "Your account",
+          "Your Onesa, all in one place",
           '<div class="account-summary"><div class="actions"><strong><!--email_off-->' +
             esc(session.email) + '<!--/email_off--></strong>' +
             pill(session.state, active ? "Account active" : "Account pending") +

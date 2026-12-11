@@ -664,7 +664,7 @@ test("the Onesa Account entry preserves invitations for sign-in and registration
   const invitation = store.invite("identity-admin", "invitee@onesa.test");
   const account = await call("/account?invite=" + invitation);
   const html = await account.text();
-  assert.match(html, /<h1>Sign in<\/h1>/);
+  assert.match(html, /<h1>One account, all of Onesa<\/h1>/);
   assert.ok(html.includes('href="/login?invite=' + invitation + '"'));
   assert.ok(html.includes('href="/register?invite=' + invitation + '">Create an account'));
   assert.doesNotMatch(html, /type="password"/);
@@ -691,7 +691,7 @@ test("the signed-out Account page is focused and existing feature returns still 
     assert.match(html, /<link rel="icon" href="https:\/\/onesa\.eu\/brand\/icons\/v1\/onesa-company-180\.png">/);
     assert.match(html, /One Onesa account signs you in to every Onesa product/);
     assert.equal(overview.headers.has("set-cookie"), false);
-    assert.match(html, /<h1>Sign in<\/h1>/);
+    assert.match(html, /<h1>One account, all of Onesa<\/h1>/);
     assert.match(html, /href="\/login">Sign in<\/a>/);
     assert.match(html, /href="\/register">Create an account<\/a>/);
     assert.doesNotMatch(html, /Product access|Account security|Request administrator access|Onesa Farmer/);
@@ -2781,7 +2781,7 @@ test("completing another sign-in retires only the Account session replaced in th
   const replacement = signedIn.headers.getSetCookie()[0].split(";")[0];
   assert.notEqual(replacement, firstBrowser.cookie);
   const account = async cookie => (await call("/account", "GET", undefined, { cookie })).text();
-  assert.match(await account(firstBrowser.cookie), /<h1>Sign in<\/h1>/);
+  assert.match(await account(firstBrowser.cookie), /<h1>One account, all of Onesa<\/h1>/);
   assert.match(await account(replacement), /member@onesa.test/);
   assert.match(await account(otherBrowser.cookie), /member@onesa.test/);
 });
@@ -2813,7 +2813,7 @@ test("Account revokes the local session before the optional Auth0 sign-out hando
       assert.equal(logout.headers.get("location"), "/account");
     }
     const replay = await (await call("/account", "GET", undefined, headers)).text();
-    assert.match(replay, /<h1>Sign in<\/h1>/);
+    assert.match(replay, /<h1>One account, all of Onesa<\/h1>/);
     // Sign out from a tab whose Account session already ended: the browser is
     // still cleared and, when enabled, sent on to end the provider session.
     const stale = await call("/logout", "POST", new URLSearchParams({ csrf }), headers);
