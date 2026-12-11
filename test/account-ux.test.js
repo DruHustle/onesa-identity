@@ -208,3 +208,15 @@ test("authenticator setup works on the phone that holds the app, and code pages 
   assert.equal(wrong.status, 400);
   assert.match(await wrong.text(), /class="alert" role="alert">That code didn’t work|class="alert" role="alert">That code didn't work/);
 });
+
+test("the signed-out Account hero shows what you can do as icon cards, not a paragraph", async (t) => {
+  const { call } = await fixture(t);
+  const html = await (await call("/account")).text();
+  assert.match(html, /<p>One Onesa account signs you in to every Onesa product\.<\/p><ul class="feature-cards">/);
+  const cards = [...html.matchAll(/<li><span class="icon-tile" aria-hidden="true"><svg [^>]*aria-hidden="true">[\s\S]*?<\/svg><\/span>([^<]+)<\/li>/g)].map(m => m[1]);
+  assert.deepEqual(cards, ["See every product you use", "Ask for access to more", "Keep your sign-in safe", "Delete your account"]);
+  for (const line of cards) assert.ok(line.split(" ").length <= 6, line);
+  assert.doesNotMatch(html, /manage your password and authenticator/);
+  // Icons are inline, so the page still loads no images beyond the Onesa icon.
+  assert.doesNotMatch(html, /<img(?![^>]*onesa-company-180)/);
+});

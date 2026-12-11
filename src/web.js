@@ -62,6 +62,14 @@ const productMarks = {
   factory: icon('<path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/>'),
   truck: icon('<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>'),
 };
+// Account's own line icons, drawn on the same 24px grid for its cards and panels.
+const accountIcons = {
+  products: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+  access: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8M8 12h8"/>',
+  security: '<path d="M12 3.5l7 3v5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9v-5z"/><path d="M9 12l2 2 4-4"/>',
+  leave: '<path d="M10 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H10"/><path d="M15 16l4-4-4-4M19 12H9"/>',
+};
+const tileIcon = name => '<span class="icon-tile" aria-hidden="true">' + icon(accountIcons[name]) + "</span>";
 const brandMark = brand => brand.mark === "onesa"
   ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
   : '<span class="brand-mark" aria-hidden="true">' + (productMarks[brand.mark] ?? esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
@@ -102,6 +110,14 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .account-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; gap: 16px; }
       .account-side { display: grid; gap: 16px; }
       .account-panel h2 { margin: 0 0 .6rem; color: var(--heading); }
+      .icon-tile { display: grid; place-items: center; flex: none; width: 2.5rem; height: 2.5rem; border-radius: 12px; background: var(--tint); color: var(--accent); }
+      .icon-tile svg { width: 1.375rem; height: 1.375rem; }
+      .feature-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 1.25rem 0 1.5rem; padding: 0; list-style: none; }
+      .feature-cards li { display: grid; align-content: start; gap: .65rem; padding: 14px; border: 1px solid var(--line); border-radius: 14px; color: var(--heading); font-weight: 600; line-height: 1.3; }
+      .panel-head { display: flex; align-items: center; gap: .65rem; margin: 0 0 .6rem; }
+      .panel-head h2 { margin: 0; }
+      .panel-head .icon-tile { width: 2rem; height: 2rem; border-radius: 10px; }
+      .panel-head .icon-tile svg { width: 1.125rem; height: 1.125rem; }
       .account-panel form label { margin: 0; }
       .account-panel .actions { align-items: end; gap: .5rem; }
       .account-panel details summary { padding: .45rem 0; cursor: pointer; color: var(--muted); }
@@ -741,7 +757,7 @@ export function createApp(store, env, client = authClient(env)) {
     }
     if (intranetAreas.length) rows.unshift('<li id="access-intranet"><strong>' + intranetName +
       '</strong><div class="intranet-areas">' + intranetAreas.join("") + '</div></li>');
-    const accountAccess = '<section class="account-panel" aria-labelledby="product-access"><h2 id="product-access">Product access</h2>' +
+    const accountAccess = '<section class="account-panel" aria-labelledby="product-access"><div class="panel-head">' + tileIcon("products") + '<h2 id="product-access">Product access</h2></div>' +
       (rows.length ? '<ul class="products">' + rows.join("") + '</ul>'
         : "<p>You don't use any Onesa products with this account yet. Ask for access below, or sign up from a product's own website or app.</p>") +
       (additionalAccess.length ? post("/account/access", session.csrf, '<div class="actions">' +
@@ -1453,8 +1469,10 @@ export function createApp(store, env, client = authClient(env)) {
         const landing = page(
           "One account, all of Onesa",
           (signedOut ? '<p class="notice" role="status">You’re signed out of your Onesa account on this device.</p>' : "") +
-          '<p>One Onesa account signs you in to every Onesa product. Sign in to see the products you use, ' +
-          'ask for access to another, manage your password and authenticator, or delete your account.</p>' +
+          '<p>One Onesa account signs you in to every Onesa product.</p>' +
+          '<ul class="feature-cards">' + [["products", "See every product you use"], ["access", "Ask for access to more"],
+            ["security", "Keep your sign-in safe"], ["leave", "Delete your account"]]
+            .map(([name, line]) => "<li>" + tileIcon(name) + esc(line) + "</li>").join("") + "</ul>" +
           '<div class="actions"><a class="primary" href="/login' + suffix + '">Sign in</a>' +
           '<a href="/register' + suffix + '">Create an account</a></div>',
         );
@@ -1475,7 +1493,7 @@ export function createApp(store, env, client = authClient(env)) {
             '</div><p class="muted">Email verified</p>' +
             (active ? "" : '<p class="muted">An Onesa administrator still needs to approve your account. You can use products once it’s approved.</p>') + '</div>' +
             '<div class="account-grid">' + products + '<div class="account-side">' +
-            '<section class="account-panel" aria-labelledby="account-security"><h2 id="account-security">Account security</h2>' +
+            '<section class="account-panel" aria-labelledby="account-security"><div class="panel-head">' + tileIcon("security") + '<h2 id="account-security">Account security</h2></div>' +
             (authenticator
               ? '<div class="security-item"><h3>Authenticator app</h3>' + (enrolled
                 ? "<p>" + pill("active", "Set up") + '</p><p class="muted">You enter a code from it when you sign in to staff and administrator tools.</p>' +
@@ -1494,7 +1512,7 @@ export function createApp(store, env, client = authClient(env)) {
                   "<button>Email me a reset link</button>",
                 )
               : '<p class="muted">Use “Forgot password” on the sign-in screen to choose a new password.</p>') + "</div>" +
-            '</section><section class="account-panel" aria-labelledby="account-closure"><h2 id="account-closure">Delete your account</h2>' +
+            '</section><section class="account-panel" aria-labelledby="account-closure"><div class="panel-head">' + tileIcon("leave") + '<h2 id="account-closure">Delete your account</h2></div>' +
             '<p class="muted">This ends your access to every Onesa app. You confirm it’s you first, and we finish within 30 days.</p>' +
             '<p><a class="text-action" href="' + deletionPath + '">Delete your account</a></p>' +
             '</section></div></div><div class="account-footer">' +
