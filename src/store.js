@@ -417,8 +417,10 @@ export function openStore(path, { existingOnly = false } = {}) {
       const account = one("SELECT status FROM accounts WHERE id=?", id);
       check(["active", "pending"].includes(account?.status) &&
         !one("SELECT 1 FROM account_deletion_requests WHERE id=?", id), "Account unavailable");
+      // A request that is waiting or approved stands. One that was declined or
+      // whose access was removed can be sent again for a fresh review.
       const previous = staffRequest(id);
-      if ((previous && previous !== "deleted") || ["agent", "support", "administrator"].includes(activeGrant(id, "pasofi")?.role) ||
+      if (["pending", "active"].includes(previous) || ["agent", "support", "administrator"].includes(activeGrant(id, "pasofi")?.role) ||
           activeProductAdministrator(id, "pasofi")) return;
       audit(id, "product-staff-request", id, { product: "pasofi", role: "agent", status: "pending" });
       run("UPDATE accounts SET revision=revision+1 WHERE id=?", id);
@@ -779,8 +781,10 @@ export function openStore(path, { existingOnly = false } = {}) {
            activeGrant(actor, "pasofi")?.role === "administrator" || activeProductAdministrator(actor, "pasofi")),
         "A PasoFi administrator must review this request");
         const previous = staffRequest(id);
+        // Removed staff access can be restored as it was, without a new request.
         check((previous === "pending" && ["active", "rejected", "deleted"].includes(operation.status)) ||
-          (previous === "active" && operation.status === "revoked"), "The request has changed. Reload before reviewing.");
+          (previous === "active" && operation.status === "revoked") ||
+          (previous === "revoked" && operation.status === "active"), "The request has changed. Reload before reviewing.");
         check(["active", "pending"].includes(current.status) && one("SELECT 1 FROM links WHERE id=? LIMIT 1", id) &&
           !one("SELECT 1 FROM account_deletion_requests WHERE id=?", id), "A verified account is required");
         if (operation.status === "active" && current.status === "pending") {

@@ -1322,13 +1322,16 @@ export function createApp(store, env, client = authClient(env)) {
           productAdministratorRequests(store.db, session.id).get(scope)]);
       const saved = statuses.filter(([, status]) => status && status !== "deleted");
       const pending = saved.some(([, status]) => status === "pending");
+      // Staff access that was removed or declined can be asked for again.
+      const ended = staff && saved.some(([, status]) => ["revoked", "rejected"].includes(status));
       return page(title,
         (saved.length ? '<ul class="status-list">' + saved.map(([scope, status]) => "<li>" +
           (statuses.length > 1 ? "<strong>" + esc(adminProductName(scope)) + "</strong> " : "") +
           pill(status, accessLabels[status]) + "</li>").join("") + "</ul>" : explain) +
         (pending ? "<p>Your request has been sent. An administrator reviews it; the result shows here and in your Onesa account.</p>" : "") +
-        (saved.length < statuses.length ? post(esc(path), session.csrf,
-          '<button class="primary">Request ' + label + ' access</button>') : "") +
+        (ended ? "<p>You can ask for staff access again. An administrator reviews the new request.</p>" : "") +
+        (saved.length < statuses.length || ended ? post(esc(path), session.csrf,
+          '<button class="primary">Request ' + label + ' access' + (ended ? ' again' : '') + '</button>') : "") +
         '<p class="actions"><a href="' + esc(productReturn) + '">Go to ' + esc(name) + '</a><a href="/account">Your Onesa account</a></p>');
     }
     if (p === "/account/authenticator" && ["GET", "POST"].includes(method)) {
@@ -1706,8 +1709,8 @@ export function createApp(store, env, client = authClient(env)) {
         const staff = scopeProduct === "pasofi" ? store.all(`SELECT a.id,a.email,a.revision,
           json_extract(e.detail,'$.status') AS status FROM accounts a JOIN audit e ON e.seq=(
             SELECT seq FROM audit WHERE target=a.id AND action='product-staff-request' ORDER BY seq DESC LIMIT 1
-          ) WHERE a.status IN ('active','pending') AND json_extract(e.detail,'$.status') IN ('pending','active')
-          ORDER BY status DESC,a.email`) : [];
+          ) WHERE a.status IN ('active','pending') AND json_extract(e.detail,'$.status') IN ('pending','active','revoked')
+          ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,a.email`) : [];
         const staffReviews = staff.map(user => '<li class="admin-row"><div class="admin-identity"><strong>' +
           adminEmail(user.email) + '</strong>' + pill(user.status, accessLabels[user.status]) + '</div>' +
           (session.id === user.id ? '<span>Another administrator must review this request.</span>' :
@@ -1715,6 +1718,7 @@ export function createApp(store, env, client = authClient(env)) {
               hidden("product", scopeProduct) + hidden("id", user.id) + hidden("revision", user.revision) +
               '<div class="admin-actions">' + (user.status === "active"
                 ? '<button name="status" value="revoked">Remove staff access</button>'
+                : user.status === "revoked" ? '<button name="status" value="active">Restore staff access</button>'
                 : '<button name="status" value="active">Approve staff access</button>' +
                   '<button name="status" value="rejected">Decline request</button>' + deleteRequestButton) + '</div>')) + "</li>").join("");
         return page(

@@ -1138,6 +1138,22 @@ test("protected entry offers normal signup and queues staff access only on an ex
   assert.deepEqual((await (await decide()).json()).roles, ["customer", "agent"]);
   assert.equal((await review("revoked")).status, 303);
   assert.deepEqual((await (await decide()).json()).roles, ["customer"]);
+  // Removed access can be restored by an administrator, or asked for again.
+  assert.match(await (await call("/admin?product=pasofi", "GET", undefined, viewer)).text(), /Restore staff access/);
+  assert.equal((await review("active")).status, 303);
+  assert.equal(store.staffRequest(applicant().id), "active");
+  assert.deepEqual((await (await decide()).json()).roles, ["customer", "agent"]);
+  assert.equal((await review("revoked")).status, 303);
+  const removed = await (await call(path, "GET", undefined, headers)).text();
+  assert.match(removed, /Access removed/);
+  assert.match(removed, /Request staff access again/);
+  assert.equal((await call(path, "POST", new URLSearchParams({ csrf }), headers)).status, 303);
+  assert.equal(store.staffRequest(applicant().id), "pending");
+  assert.match(await (await call("/admin?product=pasofi", "GET", undefined, viewer)).text(), /Approve staff access/);
+  assert.equal((await review("rejected")).status, 303);
+  assert.match(await (await call(path, "GET", undefined, headers)).text(), /Request staff access again/);
+  assert.equal((await call(path, "POST", new URLSearchParams({ csrf }), headers)).status, 303);
+  assert.equal(store.staffRequest(applicant().id), "pending");
 });
 
 test("one verified signup and independent review give product-scoped user or admin access", async t => {
