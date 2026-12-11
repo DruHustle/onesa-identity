@@ -1147,6 +1147,10 @@ test("protected entry offers normal signup and queues staff access only on an ex
   const removed = await (await call(path, "GET", undefined, headers)).text();
   assert.match(removed, /Access removed/);
   assert.match(removed, /Request staff access again/);
+  // The account page shows the removed staff access and how to ask again.
+  const accountPage = await (await call("/account", "GET", undefined, headers)).text();
+  assert.match(accountPage, /Staff access removed/);
+  assert.match(accountPage, /href="\/access\?product=pasofi&amp;role=agent">Request staff access again</);
   assert.equal((await call(path, "POST", new URLSearchParams({ csrf }), headers)).status, 303);
   assert.equal(store.staffRequest(applicant().id), "pending");
   assert.match(await (await call("/admin?product=pasofi", "GET", undefined, viewer)).text(), /Approve staff access/);
