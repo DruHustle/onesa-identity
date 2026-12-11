@@ -52,9 +52,19 @@ const brandVariables = brand => Object.entries({
 }).map(([name, value]) => "--" + name + ": " + value + ";").join(" ");
 const onesaIcon = "https://onesa.eu/brand/icons/v1/onesa-company-180.png";
 const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.5a5.5 5.5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg>';
+// Product icons, drawn as in each product: Farmer's leaf and Factory's factory are
+// copied from farmer.onesa.eu and factory.onesa.eu; the Logistics truck is Lucide's
+// "truck" (lucide-react 0.453, which Onesa Logistics already ships).
+const icon = paths => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
+const productMarks = {
+  wifi: wifiMark,
+  leaf: icon('<path d="M20 4C10 3 4 7 4 13a7 7 0 0 0 7 7c6 0 9-6 9-16Z"/><path d="m5 19 10-10M10 14v-4m0 4h4"/>'),
+  factory: icon('<path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/>'),
+  truck: icon('<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>'),
+};
 const brandMark = brand => brand.mark === "onesa"
   ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
-  : '<span class="brand-mark" aria-hidden="true">' + (brand.mark === "wifi" ? wifiMark : esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
+  : '<span class="brand-mark" aria-hidden="true">' + (productMarks[brand.mark] ?? esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
 // The Onesa lockup (owner standard): mark, "onesa", then the product's name small on
 // the same baseline; Company Portal pages show "onesa" with a boxed "UG". One
 // accessible name for the whole link, so screen readers don't read the parts.
@@ -839,7 +849,7 @@ export function createApp(store, env, client = authClient(env)) {
       useBrand(product);
       const isPasoFi = product === "pasofi";
       const isFarmer = product === "farmer" && flow.purpose === farmerMfaPurpose;
-      const knownName = isPasoFi ? "PasoFi" : isFarmer ? "Smart Farmer" : accountProducts.get(product)?.name;
+      const knownName = isPasoFi ? "PasoFi" : isFarmer ? "Onesa Farmer" : accountProducts.get(product)?.name;
       const productName = knownName ?? "your app";
       if (!flow.enrolled && !flow.setupKey) {
         // A first authenticator is added only right after a password. Account
@@ -894,7 +904,7 @@ export function createApp(store, env, client = authClient(env)) {
       }
       return page(flow.setupKey ? (isPasoFi ? "Set up your PasoFi authenticator"
         : knownName ? "Set up your authenticator for " + knownName : "Set up your authenticator")
-        : (isPasoFi ? "Verify PasoFi staff sign-in" : isFarmer ? "Verify your Smart Farmer action" : "Enter your authenticator code"),
+        : (isPasoFi ? "Verify PasoFi staff sign-in" : isFarmer ? "Verify your Onesa Farmer action" : "Enter your authenticator code"),
         (flow.setupKey ? "" : '<p>Open your authenticator app and enter the 6-digit code it shows for Onesa.</p>') +
         '<p class="muted">Signed in as <strong><!--email_off-->' + esc(flow.email) + '<!--/email_off--></strong></p>' +
         authenticatorSetup(flow.email, flow.setupKey) + feedback + '<div class="authenticator-verification">' +
@@ -1378,7 +1388,7 @@ export function createApp(store, env, client = authClient(env)) {
       // ?product=pasofi (for example) shows the page in that app's look.
       useBrand(url.searchParams.get("product"));
       return page("Delete your Onesa account",
-        '<p>One Onesa account signs you in to PasoFi, Onesa Mobile, Smart Farmer and every other app by Onesa UG. ' +
+        '<p>One Onesa account signs you in to PasoFi, Onesa Mobile, Onesa Farmer and every other app by Onesa UG. ' +
         "Deleting it ends your access to all of them.</p>" +
         '<h2>How to delete it</h2><ol class="steps">' +
         "<li>Sign in to your Onesa account.</li>" +

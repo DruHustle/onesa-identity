@@ -119,14 +119,14 @@ test("existing Farmer access completes a fresh local factor and keeps its stable
   const before = f.store.one("SELECT * FROM grants WHERE id=? AND product='farmer'", f.actor.id);
   const started = await begin(f, flow);
   assert.equal(started.response.status, 200);
-  assert.match(started.html, /Smart Farmer/);
+  assert.match(started.html, /Onesa Farmer/);
   assert.doesNotMatch(started.html, /PasoFi|administrator sign-in/);
   const key = setupKey(started.html);
   assert.equal((await verify(f, started, key, { origin: "https://untrusted.test" })).status, 403);
   const checked = await verify(f, started, key);
   assert.equal(checked.status, 200);
   const returned = await checked.text();
-  assert.match(returned, /Continue to Smart Farmer/);
+  assert.match(returned, /Continue to Onesa Farmer/);
   assert.doesNotMatch(returned, /onesa_factor_receipt/);
   await flow.continue(started.state);
   assert.deepEqual(flow.denials, []);

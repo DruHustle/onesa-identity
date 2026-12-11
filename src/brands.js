@@ -9,6 +9,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // "onesa", then `word`, the product's customer-facing name in lowercase, small and
 // in `wordInk`, a soft tint of the product accent that keeps 4.5:1 on the header.
 // Company Portal pages (the intranet look) show "onesa" with a boxed "UG" instead.
+// `mark` is the product's own icon where it has one (src/web.js holds the SVGs:
+// Farmer's leaf and Factory's factory from their live sites, the Logistics truck
+// the owner asked for on 2026-12-11); "initial" shows the name's first letter.
 const onesa = {
   name: "Onesa", label: "", word: "account", wordInk: "#0B725E",
   font: "Arial, Helvetica, sans-serif",
@@ -47,27 +50,27 @@ const brands = new Map([
     mark: "initial",
   }],
   ["farmer", {
-    name: "Smart Farmer", label: "An Onesa product", word: "smart farmer", wordInk: "#00703C",
+    name: "Onesa Farmer", label: "An Onesa product", word: "farmer", wordInk: "#00703C",
     font: "Inter, -apple-system, \"Segoe UI\", sans-serif",
     bg: "#F6F8F4", surface: "#FFFFFF", ink: "#14263A", heading: "#14263A", muted: "#4F6152",
     line: "#DDE6DA", field: "#A7B6A5", soft: "#FAFCF8", tint: "#EEF6EE",
     accent: "#00703C", accentHover: "#005A30", onAccent: "#FFFFFF", link: "#00703C", focus: "#F6CB70",
     headerBg: "#FFFFFF", headerInk: "#14263A", headerLine: "#DDE6DA", top: "#00703C", radius: "999px",
-    mark: "initial",
+    mark: "leaf",
   }],
   ["factory", {
-    name: "Smart Factory", label: "Industrial operations", word: "smart factory", wordInk: "#FFC097",
+    name: "Onesa Factory", label: "Industrial operations", word: "factory", wordInk: "#FFC097",
     font: "-apple-system, \"Segoe UI\", sans-serif",
     ...darkSuite("#FF8C42", { bg: "#0A0E27", surface: "#121735", ink: "#E8ECF1", heading: "#FFFFFF",
       line: "#252B52", soft: "#161C3F", tint: "#161C3F", onAccent: "#0A0E27", headerBg: "#0A0E27", headerLine: "#252B52",
       font: "-apple-system, \"Segoe UI\", sans-serif" }),
-    mark: "initial",
+    mark: "factory",
   }],
   ["logistics", {
-    name: "Smart Logistics", label: "Supply chain operations", word: "smart logistics", wordInk: "#A6E7F0",
+    name: "Onesa Logistics", label: "Supply chain operations", word: "logistics", wordInk: "#A6E7F0",
     ...darkSuite("#5ED3E4", { bg: "#0D1725", onAccent: "#102332", headerBg: "#0D1725",
       font: "-apple-system, \"Segoe UI\", sans-serif" }),
-    mark: "initial",
+    mark: "truck",
   }],
   ["ai", { name: "Onesa AI Platform", label: "", word: "ai platform", wordInk: "#A6F3E7", ...darkSuite("#5EEAD4"), mark: "initial" }],
   ["drone", { name: "Onesa Drone", label: "Mission operations", word: "drone", wordInk: "#ADE8DB", ...darkSuite("#6AD6BE"), mark: "initial" }],

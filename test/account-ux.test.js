@@ -67,7 +67,7 @@ test("Open links go to each product's start page, not its sign-up return page", 
 
   const f = await fixture(t, { productLinks: links, grants: [["farmer", "user"], ["pasofi", "customer"], ["portal", "administrator"]] });
   const { html } = await f.signIn();
-  assert.match(html, /class="open-product" href="https:\/\/farmer\.onesa\.eu\/">Open Smart Farmer</);
+  assert.match(html, /class="open-product" href="https:\/\/farmer\.onesa\.eu\/">Open Onesa Farmer</);
   assert.match(html, /href="https:\/\/pasofi\.mobile\.onesa\.eu\/">Open PasoFi</);
   assert.match(html, /href="https:\/\/portal\.onesa\.eu\/admin">Open Portal</);
   assert.doesNotMatch(html, /registration\/complete|account\/registered|registration=complete/);
@@ -77,7 +77,7 @@ test("Open links go to each product's start page, not its sign-up return page", 
 test("without a launch registry the reviewed return URL stays the Open link", async t => {
   const f = await fixture(t);
   const { html } = await f.signIn();
-  assert.match(html, /href="https:\/\/farmer\.onesa\.eu\/auth\/registration\/complete">Open Smart Farmer</);
+  assert.match(html, /href="https:\/\/farmer\.onesa\.eu\/auth\/registration\/complete">Open Onesa Farmer</);
 });
 
 test("sign-out is confirmed once on the signed-out page", async t => {

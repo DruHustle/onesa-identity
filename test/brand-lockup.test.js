@@ -27,12 +27,22 @@ test("the Account header is the Onesa lockup: mark, onesa, then a small account"
 
 test("pages in a product's context show that product's name, and Company Portal shows onesa UG", async () => {
   const farmer = header(await render("/access?product=farmer&role=administrator"));
-  assert.match(farmer, /aria-label="Onesa Smart Farmer"><span class="brand-mark" aria-hidden="true">F<\/span>/);
-  assert.match(farmer, />onesa<span class="lockup-product">smart farmer<\/span>/);
+  assert.match(farmer, /aria-label="Onesa Farmer"><span class="brand-mark" aria-hidden="true"><svg [^>]+><path d="M20 4C10 3 4 7 4 13/);
+  assert.match(farmer, />onesa<span class="lockup-product">farmer<\/span>/);
   assert.match(header(await render("/access?product=pasofi&role=agent")), /aria-label="Onesa PasoFi">[\s\S]*>onesa<span class="lockup-product">pasofi</);
   const portal = header(await render("/access?product=portal&role=administrator"));
   assert.match(portal, /aria-label="Onesa UG"><span class="lockup-text" aria-hidden="true">onesa<span class="lockup-ug">UG<\/span>/);
   assert.doesNotMatch(portal, /brand-mark|lockup-product/);
+});
+
+test("Onesa Factory and Onesa Logistics show their own icons: the factory and the truck", async () => {
+  const factory = header(await render("/access?product=factory&role=administrator"));
+  assert.match(factory, /aria-label="Onesa Factory"><span class="brand-mark" aria-hidden="true"><svg [^>]+><path d="M2 20a2 2 0 0 0 2 2h16/);
+  assert.match(factory, />onesa<span class="lockup-product">factory<\/span>/);
+  const logistics = header(await render("/access?product=logistics&role=administrator"));
+  assert.match(logistics, /aria-label="Onesa Logistics"><span class="brand-mark" aria-hidden="true"><svg [^>]+><path d="M14 18V6a2 2 0 0 0-2-2H4/);
+  assert.match(logistics, />onesa<span class="lockup-product">logistics<\/span>/);
+  for (const product of ["farmer", "factory", "logistics"]) assert.doesNotMatch(productBrand(product).name, /Smart/);
 });
 
 test("every product name is lowercase without Onesa, and its tint passes AA on its header", () => {

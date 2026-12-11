@@ -694,7 +694,7 @@ test("the signed-out Account page is focused and existing feature returns still 
     assert.match(html, /<h1>Sign in<\/h1>/);
     assert.match(html, /href="\/login">Sign in<\/a>/);
     assert.match(html, /href="\/register">Create an account<\/a>/);
-    assert.doesNotMatch(html, /Product access|Account security|Request administrator access|Smart Farmer/);
+    assert.doesNotMatch(html, /Product access|Account security|Request administrator access|Onesa Farmer/);
     assert.doesNotMatch(html, /<form|identity-admin@onesa\.test/);
     for (const section of ["product-access", "account-security"]) {
       const returnPath = "/account#" + section;
@@ -935,7 +935,7 @@ test("verification and expired login retry resume the original product across tw
   const chooser = await visit("/account/registration/resume");
   assert.equal(chooser.status, 200);
   const choices = await chooser.text();
-  assert.match(choices, /Smart Farmer · ios · admin/);
+  assert.match(choices, /Onesa Farmer · ios · admin/);
   assert.match(choices, /Onesa Drone · web · user/);
   setRedeem(async () => ({ iss: env.issuer, sub: "oidc|pilot", email: "pilot@onesa.test", email_verified: false }));
   const verify = await signIn(farmer);
@@ -992,8 +992,8 @@ test("verified product registration grants ordinary access only to the originati
   const cookie = done.headers.getSetCookie().find(value => value.startsWith("__Host-onesa-session=")).split(";")[0];
   const html = await (await call("/account", "GET", undefined, { cookie })).text();
   assert.match(html, /<!--email_off-->farmer-signup@onesa\.test<!--\/email_off-->/);
-  assert.match(html, /Smart Farmer<\/strong>[\s\S]*?Approved · User[\s\S]*?Open Smart Farmer/);
-  assert.match(html, /<option value="factory">Smart Factory<\/option>/);
+  assert.match(html, /Onesa Farmer<\/strong>[\s\S]*?Approved · User[\s\S]*?Open Onesa Farmer/);
+  assert.match(html, /<option value="factory">Onesa Factory<\/option>/);
   assert.doesNotMatch(html, /href="\/admin"/);
   await signup("farmer", "farmer-signup");
   assert.equal(store.lookup(env.issuer, "oidc|farmer-signup").revision, farmer.revision);
@@ -1040,7 +1040,7 @@ test("a pending verified account can request a single product's administrator ac
   const accepted = await request("farmer");
   assert.equal(accepted.status, 303);
   assert.equal(accepted.headers.get("location"), "/account#access-farmer");
-  assert.match(await (await account()).text(), /Smart Farmer<\/strong>[\s\S]*?Administrator request pending/);
+  assert.match(await (await account()).text(), /Onesa Farmer<\/strong>[\s\S]*?Administrator request pending/);
   assert.equal((await request("farmer")).status, 303);
   assert.deepEqual([...productAdministratorRequests(store.db, actor.id)], [["farmer", "pending"]]);
   assert.equal(store.lookup(env.issuer, "oidc|requesting-admin").revision, actor.revision + 1);
@@ -1062,7 +1062,7 @@ test("a pending verified account can request a single product's administrator ac
   const admin = await login("identity-admin");
   const adminHeaders = { cookie: admin.cookie, origin: env.origin };
   const central = await call("/admin?id=" + actor.id, "GET", undefined, adminHeaders);
-  assert.match(await central.text(), /Review Smart Farmer administrator request/);
+  assert.match(await central.text(), /Review Onesa Farmer administrator request/);
   const reviewPage = await call("/admin?product=farmer", "GET", undefined, adminHeaders);
   assert.equal(reviewPage.status, 200);
   const reviewHtml = await reviewPage.text();
@@ -1230,7 +1230,7 @@ test("self-service requests preserve account ownership and require an independen
   const accountPage = () => call("/account", "GET", undefined, { cookie: first.cookie });
   const html = await (await accountPage()).text();
   assert.match(html, /still needs to approve your account/);
-  assert.match(html, /<option value="farmer">Smart Farmer<\/option>/);
+  assert.match(html, /<option value="farmer">Onesa Farmer<\/option>/);
   const csrf = html.match(/name="csrf" value="([^"]+)"/)[1];
   const request = (product, token = csrf, origin = env.origin) =>
     call("/account/access", "POST", new URLSearchParams({ product, csrf: token, role: "admin", id: admin.id }),
@@ -1252,7 +1252,7 @@ test("self-service requests preserve account ownership and require an independen
   assert.deepEqual({ ...store.one("SELECT role,status FROM grants WHERE id=? AND product='farmer'", account.id) },
     { role: "user", status: "pending" });
   assert.equal(store.one("SELECT 1 FROM grants WHERE id=? AND product='farmer'", admin.id), undefined);
-  assert.match(await (await accountPage()).text(), /Smart Farmer<\/strong>[\s\S]*?Awaiting approval/);
+  assert.match(await (await accountPage()).text(), /Onesa Farmer<\/strong>[\s\S]*?Awaiting approval/);
   assert.equal((await decide()).status, 403);
   store.change(admin.id, account.id, 2, { kind: "status", status: "active" });
   assert.equal((await decide()).status, 403);
@@ -1453,7 +1453,7 @@ test("product administrators manage only their product list and removals preserv
   const page = await call(actor.url, "GET", undefined, { cookie: actor.cookie });
   const html = await page.text();
   assert.equal(page.status, 200);
-  assert.match(html, /Smart Factory administrators/);
+  assert.match(html, /Onesa Factory administrators/);
   assert.match(html, /Add administrator/);
   const csrf = html.match(/name="csrf" value="([^"]+)"/)[1];
   const add = await call("/admin/change", "POST", new URLSearchParams({
