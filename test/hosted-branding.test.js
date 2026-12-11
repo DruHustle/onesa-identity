@@ -73,6 +73,22 @@ test("the hosted sign-in template refuses unknown products and unsafe text", asy
   assert.match(loginTemplate({ clients: { [id]: { product: "farmer" } } }), new RegExp('when "' + id + '" -%\\}\\{%- assign onesa_app = "farmer"'));
 });
 
+test("staff who land on PasoFi's customer sign-in get a link to staff sign-in", async () => {
+  const { loginTemplate } = await import("../auth0/branding/template.js");
+  const current = loginTemplate();
+  // Only PasoFi's customer-only client carries it; the shared staff client does not.
+  assert.match(current, /when "X5RLaFllkhATu8iAWBsNJTw2a7cSIk0u" -%\}[^\n]*assign onesa_staff = "https:\/\/pasofi\.mobile\.onesa\.eu\/admin"/);
+  assert.doesNotMatch(current, /when "toAfd2aD67FIqdC87SkrXzt8zVkYRELH" -%\}[^\n]*onesa_staff/);
+  // Shown on sign-in screens only, under the form, with room left for it.
+  assert.match(current, /\{%- case prompt\.name -%\}\{%- when "login" -%\}\{%- assign onesa_show_staff = "yes" -%\}\{%- when "login-id" -%\}/);
+  assert.doesNotMatch(current, /when "signup/);
+  assert.match(current, /\{%- auth0:widget -%\}\n\{%- if onesa_show_staff == "yes" -%\}<p class="onesa-staff-link">\{\{ onesa_name \}\} staff\? <a href="\{\{ onesa_staff \}\}">Staff sign-in<\/a><\/p>/);
+  assert.match(current, /main\._widget\{min-height:calc\(100vh - 128px\)\}/);
+  const id = "A".repeat(32);
+  for (const unsafe of ["javascript:alert(1)", "http://example.test/", 'https://example.test/"><script>', "https://example.test/{{x}}"])
+    assert.throws(() => loginTemplate({ clients: { [id]: { product: "pasofi", staffSignIn: unsafe } } }), /Unsafe staff sign-in URL/);
+});
+
 test("the focused field label stays readable on every hosted sign-in look", async () => {
   const { readFileSync } = await import("node:fs");
   const { contrast, loginTemplate } = await import("../auth0/branding/template.js");
