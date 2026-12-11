@@ -57,6 +57,16 @@ test("a verified PasoFi administrator can invite and review staff without broade
   assert.equal(store.activeGrant(seller.id, "portal"), undefined);
   assert.equal((await call(token, review)).status, 409);
 
+  // Removing access keeps the person listed so it can be restored in one step.
+  const active = (await (await call(token)).json()).requests[0];
+  assert.equal(active.status, "active");
+  assert.equal((await call(token, { ...review, revision: active.revision, status: "revoked" })).status, 200);
+  const removed = (await (await call(token)).json()).requests;
+  assert.deepEqual(removed.map(request => [request.email, request.status]), [["seller@example.test", "revoked"]]);
+  assert.equal((await call(token, { ...review, revision: removed[0].revision, status: "rejected" })).status, 409);
+  assert.equal((await call(token, { ...review, revision: removed[0].revision, status: "active" })).status, 200);
+  assert.equal(store.staffRequest(seller.id), "active");
+
   store.run("UPDATE grants SET status='revoked' WHERE id=? AND product=?", admin.id, "pasofi");
   assert.equal((await call(token)).status, 403);
 });

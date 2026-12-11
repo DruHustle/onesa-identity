@@ -64,8 +64,8 @@ export function pasoFiStaffAdministration(store, env, keys = createRemoteJWKSet(
             AND json_extract(detail,'$.product')=? GROUP BY action
         ) WHERE a.status IN ('active','pending') AND (
           json_extract(e.detail,'$.status')='pending' OR
-          (e.action='product-staff-request' AND json_extract(e.detail,'$.status')='active')
-        ) ORDER BY status DESC, a.email`, product);
+          (e.action='product-staff-request' AND json_extract(e.detail,'$.status') IN ('active','revoked'))
+        ) ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, a.email`, product);
       return Response.json({ requests });
     }
 

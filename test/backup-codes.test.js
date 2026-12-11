@@ -189,3 +189,60 @@ test("backup codes need an authenticator, and an administrator's reset removes t
   assert.match(await page.text(), /Set up your authenticator first/);
   assert.doesNotMatch(await (await f.call("/account", "GET", undefined, { cookie })).text(), /<h3>Backup codes<\/h3>/);
 });
+
+const keyOf = html => {
+  const secret = new URL(html.match(/href="(otpauth:[^"]+)"/)[1].replaceAll("&amp;", "&")).searchParams.get("secret");
+  const bytes = []; let bits = 0, value = 0;
+  for (const c of secret) {
+    value = (value << 5) | "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c); bits += 5;
+    if (bits >= 8) { bits -= 8; bytes.push((value >> bits) & 255); }
+  }
+  return Buffer.from(bytes);
+};
+
+test("replacing the authenticator needs a code from the current app and a code from the new one", async t => {
+  const f = await fixture(t);
+  const stale = await f.signIn();
+  const account = await (await f.call("/account", "GET", undefined, { cookie: stale })).text();
+  assert.match(account, /href="\/account\/authenticator\/replace">Replace your authenticator</);
+  const ask = await f.call("/account/authenticator/replace", "GET", undefined, { cookie: stale });
+  assert.equal(ask.status, 403);
+  assert.match(await ask.text(), /href="\/verify-factor\?return=%2Faccount%2Fauthenticator%2Freplace">Enter a code/);
+  assert.equal((await f.call("/account/authenticator/replace", "POST", new URLSearchParams({ csrf: "x" }), { cookie: stale, origin })).status, 403);
+
+  const verified = await f.verifyThenOpen(stale, "/account/authenticator/replace", authenticatorCode(f.key, f.counter + 1));
+  assert.equal(verified.done.headers.get("location"), "/account/authenticator/replace");
+  const cookie = verified.cookie;
+  const form = await (await f.call("/account/authenticator/replace", "GET", undefined, { cookie })).text();
+  assert.match(form, /<button class="primary">Set up a new authenticator<\/button>/);
+  assert.equal((await f.call("/account/authenticator/replace", "POST", new URLSearchParams({ csrf: f.csrfOf(form) }),
+    { cookie, origin: "https://elsewhere.test" })).status, 403);
+  const started = await f.call("/account/authenticator/replace", "POST", new URLSearchParams({ csrf: f.csrfOf(form) }), { cookie, origin });
+  assert.equal(started.headers.get("location"), "/account/authenticator");
+  const both = cookie + "; " + started.headers.getSetCookie()[0].split(";")[0];
+  const setup = await (await f.call("/account/authenticator", "GET", undefined, { cookie: both })).text();
+  assert.match(setup, /<h1[^>]*>Set up your new authenticator<\/h1>/);
+  assert.doesNotMatch(setup, /Use a backup code instead/);
+  const newKey = keyOf(setup);
+  assert.notDeepEqual(newKey, f.key);
+  const stored = () => f.store.one("SELECT ciphertext FROM account_authenticators WHERE id=?", f.account.id).ciphertext;
+  const before = stored();
+
+  // A code from the current app does not confirm the new one, and nothing changes.
+  const old = await f.call("/account/authenticator", "POST",
+    new URLSearchParams({ csrf: f.csrfOf(setup), code: authenticatorCode(f.key, f.counter + 1) }), { cookie: both, origin });
+  assert.equal(old.status, 400);
+  assert.equal(stored(), before);
+  const done = await f.call("/account/authenticator", "POST",
+    new URLSearchParams({ csrf: f.csrfOf(setup), code: authenticatorCode(newKey, f.counter) }), { cookie: both, origin });
+  assert.equal(done.status, 303);
+  assert.equal(done.headers.get("location"), "/account#account-security");
+  assert.notEqual(stored(), before);
+  assert.ok(f.store.one("SELECT 1 FROM audit WHERE action='authenticator-replaced' AND target=?", f.account.id));
+
+  // From now on only the new app's codes work.
+  const fresh = await f.signIn();
+  assert.equal((await f.verifyThenOpen(fresh, "/account/backup-codes", authenticatorCode(f.key, f.counter + 1))).done.status, 400);
+  const confirmed = await f.verifyThenOpen(fresh, "/account/backup-codes", authenticatorCode(newKey, f.counter + 1));
+  assert.equal(confirmed.done.headers.get("location"), "/account/backup-codes");
+});

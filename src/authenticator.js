@@ -119,27 +119,46 @@ export function accountAuthenticator(store, key) {
         digest(token), sessionHash, destination, now + validity, enrollment);
       return token;
     },
+    // Replacing the app: only after a fresh code from the current one (the
+    // caller checks), a new key is set up. The current app keeps working until
+    // a code from the new one is confirmed.
+    startReplacement(sessionHash, accountId, destination, now) {
+      if (!store.one("SELECT 1 FROM account_authenticators WHERE id=?", accountId)) return null;
+      const token = secret();
+      store.run("DELETE FROM account_authenticator_flows WHERE expires<=?", now);
+      store.run("INSERT INTO account_authenticator_flows(hash,session_hash,destination,expires,enrollment) VALUES(?,?,?,?,?)",
+        digest(token), sessionHash, destination, now + validity, seal(randomBytes(20), accountId));
+      return token;
+    },
     view(token, sessionHash, accountId, now) {
       const flow = load(token, sessionHash, accountId, now);
       if (!flow) return null;
       return { locked: flow.attempts >= 5 || (flow.total_failures ?? 0) >= 10,
-        setupKey: !flow.ciphertext && flow.enrollment ? base32(open(flow.enrollment, accountId)) : null };
+        setupKey: flow.enrollment ? base32(open(flow.enrollment, accountId)) : null,
+        replacing: Boolean(flow.ciphertext && flow.enrollment) };
     },
     verify(token, sessionHash, accountId, code, now) {
       return store.atomic(() => {
         const flow = load(token, sessionHash, accountId, now);
         if (!flow) return { status: "expired" };
         if (flow.attempts >= 5 || (flow.total_failures ?? 0) >= 10) return { status: "limited" };
-        const backup = flow.ciphertext ? backupCodeInput(code) : null;
+        // A new key is confirmed only with a code from it, never a backup code.
+        const backup = flow.ciphertext && !flow.enrollment ? backupCodeInput(code) : null;
         if (!backup && !/^\d{6}$/.test(code)) return { status: "invalid" };
         const approved = backup ? (spendBackupCode(accountId, backup) ? "backup" : undefined)
-          : matchCode(flow.ciphertext ?? flow.enrollment, accountId, flow.last_counter, code, now);
+          : flow.enrollment ? matchCode(flow.enrollment, accountId, null, code, now)
+          : matchCode(flow.ciphertext, accountId, flow.last_counter, code, now);
         if (approved === undefined) {
           store.run("UPDATE account_authenticator_flows SET attempts=attempts+1 WHERE hash=?", flow.hash);
           recordFailure(accountId, now);
           return { status: "invalid" };
         }
         if (approved === "backup") { /* the code is spent; the app's counter is unchanged */ }
+        else if (flow.ciphertext && flow.enrollment) {
+          store.run("UPDATE account_authenticators SET ciphertext=?,last_counter=?,enrolled_at=? WHERE id=?",
+            flow.enrollment, approved, now, accountId);
+          store.audit(accountId, "authenticator-replaced", accountId, {});
+        }
         else if (flow.ciphertext)
           store.run("UPDATE account_authenticators SET last_counter=? WHERE id=?", approved, accountId);
         else {

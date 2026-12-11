@@ -254,6 +254,7 @@ const supportLine = (brand = currentBrand()) => brand.product === "pasofi"
   : 'Onesa support: <a href="mailto:info@onesa.eu">info@onesa.eu</a>.';
 const deletionPath = "/account/delete";
 const backupCodesPath = "/account/backup-codes";
+const replaceAuthenticatorPath = "/account/authenticator/replace";
 const nextStep = (href, label) => '<p class="next"><a class="primary" href="' + esc(href) + '">' + esc(label) + "</a></p>";
 const stepExpired = (status = 400) => page("Sign-in took too long",
   "<p>For your security, this step only lasts a few minutes. Go back to the app or website you were signing in to and start again.</p>" +
@@ -380,6 +381,12 @@ const options = (items, selected) =>
     (item === selected ? "<option selected>" : "<option>") + esc(item) + "</option>"
   ).join("");
 const accessLabels = { pending: "Awaiting approval", active: "Approved", revoked: "Access removed", rejected: "Request declined" };
+const staffLabels = {
+  pending: "Staff request pending",
+  active: "Staff approved",
+  rejected: "Staff request declined",
+  revoked: "Staff access removed",
+};
 const administratorLabels = {
   pending: "Administrator request pending",
   active: "Administrator approved",
@@ -734,7 +741,10 @@ export function createApp(store, env, client = authClient(env)) {
       const request = administrator ? "active" : requests.get(product);
       const entry = [product, { name }];
       if (connected && !decision && !administrator) additionalAccess.push(entry);
-      if (!decision && !request) continue;
+      // PasoFi staff access is asked for, and shown, beside the customer access.
+      const staffStatus = product === "pasofi" && connected ? store.staffRequest(session.id) : undefined;
+      const staffShown = staffStatus && staffStatus !== "deleted";
+      if (!decision && !request && !staffShown) continue;
       const label = legacy && !decisions.has(product) ? "Internal Documents (Engineering)" : intranet.get(product) || name;
       const states = [];
       if (decision && (!administrator || !["administrator", "owner"].includes(decision.role))) {
@@ -746,12 +756,16 @@ export function createApp(store, env, client = authClient(env)) {
       if (request) states.push(request === "active" && session.state === "pending"
         ? pill("pending", "Administrator access waiting for account approval")
         : pill(request, administratorLabels[request]));
+      if (staffShown) states.push(pill(staffStatus, staffLabels[staffStatus]));
+      const staffAction = product === "pasofi" && connected && !administrator && !["pending", "active"].includes(staffStatus)
+        ? '<a class="text-action" href="' + esc(accessPath("pasofi", "agent")) + '">' +
+          (staffShown ? "Request staff access again" : "Request staff access") + "</a>" : "";
       const destination = launchLink(product, administrator ? "admin" : "user");
       const open = connected && session.state === "active" && destination &&
         (administrator || decision?.status === "active")
         ? '<a class="open-product" href="' + esc(destination) + '">Open ' + esc(intranet.get(product) || name) + '</a>' : "";
       const summary = '<strong>' + esc(label) + '</strong>' +
-        '<div class="product-states">' + states.join("") + "</div>" + open;
+        '<div class="product-states">' + states.join("") + "</div>" + open + staffAction;
       if (intranet.has(product)) intranetAreas.push('<div class="intranet-area" id="access-' + esc(product) + '">' + summary + '</div>');
       else rows.push('<li id="access-' + esc(product) + '">' + summary + "</li>");
     }
@@ -1035,6 +1049,9 @@ export function createApp(store, env, client = authClient(env)) {
       // Creating backup codes needs a code from the app just before.
       if (returnUrl.origin === env.origin && returnUrl.pathname === backupCodesPath && p === "/verify-factor")
         destination = backupCodesPath;
+      // So does replacing the authenticator app.
+      if (returnUrl.origin === env.origin && returnUrl.pathname === replaceAuthenticatorPath && p === "/verify-factor")
+        destination = replaceAuthenticatorPath;
       if (p === "/login" && returnUrl.origin === env.origin && returnUrl.pathname === "/account" &&
           returnUrl.searchParams.get("_signup") === "1") destination = "/account?_signup=1";
       const invitation = url.searchParams.get("invite");
@@ -1322,13 +1339,16 @@ export function createApp(store, env, client = authClient(env)) {
           productAdministratorRequests(store.db, session.id).get(scope)]);
       const saved = statuses.filter(([, status]) => status && status !== "deleted");
       const pending = saved.some(([, status]) => status === "pending");
+      // Staff access that was removed or declined can be asked for again.
+      const ended = staff && saved.some(([, status]) => ["revoked", "rejected"].includes(status));
       return page(title,
         (saved.length ? '<ul class="status-list">' + saved.map(([scope, status]) => "<li>" +
           (statuses.length > 1 ? "<strong>" + esc(adminProductName(scope)) + "</strong> " : "") +
           pill(status, accessLabels[status]) + "</li>").join("") + "</ul>" : explain) +
         (pending ? "<p>Your request has been sent. An administrator reviews it; the result shows here and in your Onesa account.</p>" : "") +
-        (saved.length < statuses.length ? post(esc(path), session.csrf,
-          '<button class="primary">Request ' + label + ' access</button>') : "") +
+        (ended ? "<p>You can ask for staff access again. An administrator reviews the new request.</p>" : "") +
+        (saved.length < statuses.length || ended ? post(esc(path), session.csrf,
+          '<button class="primary">Request ' + label + ' access' + (ended ? ' again' : '') + '</button>') : "") +
         '<p class="actions"><a href="' + esc(productReturn) + '">Go to ' + esc(name) + '</a><a href="/account">Your Onesa account</a></p>');
     }
     if (p === "/account/authenticator" && ["GET", "POST"].includes(method)) {
@@ -1352,7 +1372,7 @@ export function createApp(store, env, client = authClient(env)) {
         ]);
         feedback = codeFeedback(submitted);
       }
-      return page(view.setupKey ? "Set up your authenticator" : "Enter your authenticator code",
+      return page(view.replacing ? "Set up your new authenticator" : view.setupKey ? "Set up your authenticator" : "Enter your authenticator code",
         (view.setupKey ? "" : '<p>Open your authenticator app and enter the 6-digit code it shows for Onesa.</p>') +
         '<p class="muted">Signed in as <strong><!--email_off-->' + esc(session.email) + '<!--/email_off--></strong></p>' +
         authenticatorSetup(session.email, view.setupKey) + feedback +
@@ -1360,6 +1380,28 @@ export function createApp(store, env, client = authClient(env)) {
           '<label>6-digit code<input name="code" required inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"></label>' +
           '<button class="primary">Verify and continue</button>') + '</div>' +
         (view.setupKey ? "" : backupEntry("/account/authenticator", session.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
+    }
+    if (p === replaceAuthenticatorPath && ["GET", "POST"].includes(method)) {
+      if (!authenticator || !session || session.state !== "active")
+        return session ? page("Not available", "<p>Sign in to your Onesa account first.</p>" +
+          nextStep("/account#account-security", "Back to your account"), 403)
+          : redirect("/login?return=" + encodeURIComponent("/account#account-security"));
+      if (!authenticator.enrolled(session.id)) return redirect("/verify-factor?return=%2Faccount%23account-security");
+      const now = Date.now();
+      if (!freshFactor(session.mfa_at, now))
+        return page("Confirm it’s you", "<p>Enter a code from your current authenticator app, or a backup code, before you replace it.</p>" +
+          nextStep("/verify-factor?return=" + encodeURIComponent(replaceAuthenticatorPath), "Enter a code") + lostAuthenticator(), 403);
+      if (method === "GET")
+        return page("Replace your authenticator",
+          "<p>Set up Onesa in a new authenticator app, for example on a new phone. Your current app keeps working until you confirm a code from the new one.</p>" +
+          post(replaceAuthenticatorPath, session.csrf, '<button class="primary">Set up a new authenticator</button>') +
+          '<p><a href="/account#account-security">Back to your account</a></p>');
+      const input = new URLSearchParams(await req.text());
+      if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), session.csrf))
+        return page("Reload your account", "<p>This page was open too long. Start again from your account.</p>" +
+          nextStep("/account#account-security", "Back to your account"), 403);
+      const attempt = authenticator.startReplacement(sessionHash, session.id, "/account#account-security", now);
+      return redirect("/account/authenticator", [cookie("authenticator", attempt, 300)]);
     }
     if (p === backupCodesPath && ["GET", "POST"].includes(method)) {
       if (!authenticator || !session || session.state !== "active")
@@ -1497,7 +1539,8 @@ export function createApp(store, env, client = authClient(env)) {
             (authenticator
               ? '<div class="security-item"><h3>Authenticator app</h3>' + (enrolled
                 ? "<p>" + pill("active", "Set up") + '</p><p class="muted">You enter a code from it when you sign in to staff and administrator tools.</p>' +
-                  '<p><a class="text-action" href="' + factorLink + '">Test your authenticator</a></p></div>' +
+                  '<p><a class="text-action" href="' + factorLink + '">Test your authenticator</a></p>' +
+                  '<p><a class="text-action" href="' + replaceAuthenticatorPath + '">Replace your authenticator</a></p></div>' +
                   '<div class="security-item"><h3>Backup codes</h3>' + (backupLeft
                     ? '<p class="muted">' + backupLeft + " unused. Each one signs you in once if you don’t have your phone.</p>"
                     : '<p class="muted">Create backup codes so you can still sign in if you lose your phone.</p>') +
@@ -1706,8 +1749,8 @@ export function createApp(store, env, client = authClient(env)) {
         const staff = scopeProduct === "pasofi" ? store.all(`SELECT a.id,a.email,a.revision,
           json_extract(e.detail,'$.status') AS status FROM accounts a JOIN audit e ON e.seq=(
             SELECT seq FROM audit WHERE target=a.id AND action='product-staff-request' ORDER BY seq DESC LIMIT 1
-          ) WHERE a.status IN ('active','pending') AND json_extract(e.detail,'$.status') IN ('pending','active')
-          ORDER BY status DESC,a.email`) : [];
+          ) WHERE a.status IN ('active','pending') AND json_extract(e.detail,'$.status') IN ('pending','active','revoked')
+          ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,a.email`) : [];
         const staffReviews = staff.map(user => '<li class="admin-row"><div class="admin-identity"><strong>' +
           adminEmail(user.email) + '</strong>' + pill(user.status, accessLabels[user.status]) + '</div>' +
           (session.id === user.id ? '<span>Another administrator must review this request.</span>' :
@@ -1715,6 +1758,7 @@ export function createApp(store, env, client = authClient(env)) {
               hidden("product", scopeProduct) + hidden("id", user.id) + hidden("revision", user.revision) +
               '<div class="admin-actions">' + (user.status === "active"
                 ? '<button name="status" value="revoked">Remove staff access</button>'
+                : user.status === "revoked" ? '<button name="status" value="active">Restore staff access</button>'
                 : '<button name="status" value="active">Approve staff access</button>' +
                   '<button name="status" value="rejected">Decline request</button>' + deleteRequestButton) + '</div>')) + "</li>").join("");
         return page(
