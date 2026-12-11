@@ -1145,6 +1145,8 @@ test("protected entry offers normal signup and queues staff access only on an ex
   assert.deepEqual((await (await decide()).json()).roles, ["customer", "agent"]);
   assert.equal((await review("revoked")).status, 303);
   const removed = await (await call(path, "GET", undefined, headers)).text();
+  assert.match(removed, /Signed in as <strong><!--email_off-->agent@example\.test<!--\/email_off--><\/strong>/);
+  assert.match(removed, /<form method="post" action="\/logout"[\s\S]*?Use a different account/);
   assert.match(removed, /Access removed/);
   assert.match(removed, /Request staff access again/);
   // The account page shows the removed staff access and how to ask again.
