@@ -88,7 +88,7 @@ test("with a recent authenticator check, one confirmation deletes the account an
   const f = await fixture(t);
   const { cookie } = await f.signIn("/login");
   const confirm = await (await f.call("/account/delete", "GET", undefined, { cookie })).text();
-  assert.match(confirm, /You’ll lose access to:<\/p><ul><li>Smart Farmer<\/li><\/ul>/);
+  assert.match(confirm, /You’ll lose access to:<\/p><ul><li>Onesa Farmer<\/li><\/ul>/);
   assert.match(confirm, /type="checkbox" name="confirm" value="DELETE" required/);
   const csrf = confirm.match(/name="csrf" value="([^"]+)"/)[1];
 

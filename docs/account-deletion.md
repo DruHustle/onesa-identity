@@ -29,7 +29,7 @@ Every step is recorded in the audit log as `account-deletion-step` or `complete-
 ## Backup codes
 People with an authenticator can create 10 backup codes under **Account security → Backup codes**.
 - Creating them needs a code from the app in the last 5 minutes. The codes are shown once.
-- Each code works once, in place of a 6-digit code, on every Onesa code page: Account, staff tools, PasoFi Staff and Smart Farmer.
+- Each code works once, in place of a 6-digit code, on every Onesa code page: Account, staff tools, PasoFi Staff and Onesa Farmer.
 - Creating new codes cancels all earlier ones.
 - Wrong backup codes count toward the same lockout as wrong 6-digit codes.
 - Identity stores only a keyed hash of each code (HMAC with a key derived from the authenticator key), so the database alone can't be used to guess them.
