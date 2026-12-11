@@ -1,4 +1,5 @@
 import * as oidc from "openid-client";
+import { AsyncLocalStorage } from "node:async_hooks";
 import qrcode from "qrcode-generator";
 import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -82,6 +83,13 @@ const lockup = brand => '<a href="/account" class="lockup" aria-label="' + esc(l
   (brand.lockup === "ug" ? "" : brandMark(brand)) + '<span class="lockup-text" aria-hidden="true">onesa' +
   (brand.lockup === "ug" ? '<span class="lockup-ug">UG</span>' : '<span class="lockup-product">' + esc(brand.word) + "</span>") +
   "</span></a>";
+// Signed-in pages carry Sign out in the header, so it is never more than one
+// click away. The request handler records the session's form token here.
+const signedInPage = new AsyncLocalStorage();
+const headerSignOut = () => {
+  const csrf = signedInPage.getStore()?.csrf;
+  return csrf ? post("/logout", csrf, '<button class="header-sign-out">Sign out</button>') : "";
+};
 const page = (title, body, status = 200, wide = false, administration = false, resume = null, brand = currentBrand()) =>
   new Response(`<!doctype html><html lang="en"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -192,6 +200,9 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       label { display: inline-grid; max-width: 100%; margin: .3rem; gap: .2rem; }
       a { color: var(--link); text-underline-offset: 3px; }
       a:hover { color: var(--accent-hover); }
+      header nav form { margin: 0; }
+      header nav .header-sign-out { min-height: 36px; padding: .3rem .8rem; border-color: color-mix(in srgb, currentColor 40%, transparent); border-radius: 999px; background: transparent; color: var(--header-ink); font-weight: 600; cursor: pointer; }
+      header nav .header-sign-out:hover { background: rgba(127, 127, 127, .12); }
       input, select, button, .primary { max-width: 100%; min-height: 44px; padding: .55rem .75rem; font: inherit; border: 1px solid var(--field); border-radius: 10px; background: var(--surface); color: var(--ink); }
       button, .primary { border-radius: var(--radius); }
       button, .primary { cursor: pointer; }
@@ -243,7 +254,7 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .brand-via { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--muted); }
 </style></head><body>
     ${brand.product ? '<div class="brand-band">' : ""}<header>${lockup(brand)}
-    <nav aria-label="Account"><a href="/account">${brand.product ? "Onesa account" : "My account"}</a>${administration ? '<a href="/admin">Administration</a>' : ""}</nav></header>${brand.product ? "</div>" : ""}
+    <nav aria-label="Account"><a href="/account">${brand.product ? "Onesa account" : "My account"}</a>${administration ? '<a href="/admin">Administration</a>' : ""}${headerSignOut()}</nav></header>${brand.product ? "</div>" : ""}
     <main${wide ? ' class="wide"' : ""}><h1>${esc(title)}</h1>${body}${brand.product ? '<p class="brand-via">Secured by your Onesa account.</p>' : ""}</main></body></html>`,
     { status, headers: { "content-type": "text/html; charset=utf-8" } },
   );
@@ -670,6 +681,8 @@ export function createApp(store, env, client = authClient(env)) {
       digest(readCookie(req, "registration")), Date.now());
   }
   function signOut(req, sessionHash) {
+    // The signing-out pages no longer offer Sign out.
+    if (signedInPage.getStore()) signedInPage.getStore().csrf = null;
     store.atomic(() => {
       store.run("DELETE FROM sessions WHERE hash=?", sessionHash);
       store.run("DELETE FROM registration_resumes WHERE hash=?", digest(readCookie(req, "registration")));
@@ -1305,6 +1318,7 @@ export function createApp(store, env, client = authClient(env)) {
     }
     const sessionHash = digest(readCookie(req, "session"));
     const session = store.one(sessionLookup, sessionHash, Date.now());
+    if (session && signedInPage.getStore()) signedInPage.getStore().csrf = session.csrf;
     if (p === "/access" && ["GET", "POST"].includes(method)) {
       const entry = accessEntry(url);
       if (!entry) return page("This access link doesn't work", "<p>The link is incomplete or no longer offered. You can ask for access to Onesa products from your account.</p>" + nextStep("/account#product-access", "Open your Onesa account"), 404);
@@ -1341,9 +1355,8 @@ export function createApp(store, env, client = authClient(env)) {
       const pending = saved.some(([, status]) => status === "pending");
       // Staff access that was removed or declined can be asked for again.
       const ended = staff && saved.some(([, status]) => ["revoked", "rejected"].includes(status));
-      // Name the account this request belongs to, with a way to switch.
-      const signedInAs = '<div class="actions"><p class="muted">Signed in as <strong><!--email_off-->' + esc(session.email) +
-        '<!--/email_off--></strong></p>' + post("/logout", session.csrf, "<button>Use a different account</button>") + "</div>";
+      // Name the account this request belongs to; Sign out in the header switches it.
+      const signedInAs = '<p class="muted">Signed in as <strong><!--email_off-->' + esc(session.email) + "<!--/email_off--></strong></p>";
       return page(title, signedInAs +
         (saved.length ? '<ul class="status-list">' + saved.map(([scope, status]) => "<li>" +
           (statuses.length > 1 ? "<strong>" + esc(adminProductName(scope)) + "</strong> " : "") +
@@ -2031,7 +2044,7 @@ export function createApp(store, env, client = authClient(env)) {
     }
     return new Response(null, { status: 405 });
   }
-  const handler = async (req) => withBrandScope(async () => {
+  const handler = async (req) => signedInPage.run({ csrf: null }, () => withBrandScope(async () => {
     let response;
     try {
       response = await handle(req);
@@ -2067,7 +2080,7 @@ export function createApp(store, env, client = authClient(env)) {
       (staffVerification ? " " + new URL(env.issuer).origin : "") + "; frame-ancestors 'none'; base-uri 'none'",
     );
     return response;
-  });
+  }));
   handler.mailer = mailer;
   return handler;
 }

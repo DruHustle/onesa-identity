@@ -1146,9 +1146,12 @@ test("protected entry offers normal signup and queues staff access only on an ex
   assert.equal((await review("revoked")).status, 303);
   const removed = await (await call(path, "GET", undefined, headers)).text();
   assert.match(removed, /Signed in as <strong><!--email_off-->agent@example\.test<!--\/email_off--><\/strong>/);
-  assert.match(removed, /<form method="post" action="\/logout"[\s\S]*?Use a different account/);
   assert.match(removed, /Access removed/);
   assert.match(removed, /Request staff access again/);
+  // Every signed-in page has Sign out in its header; signed-out pages don't.
+  assert.match(removed, /<nav aria-label="Account">[\s\S]*?<form method="post" action="\/logout">[\s\S]*?<button class="header-sign-out">Sign out<\/button><\/form><\/nav>/);
+  assert.match(await (await call("/account", "GET", undefined, headers)).text(), /<button class="header-sign-out">Sign out<\/button>/);
+  assert.doesNotMatch(await (await call(path)).text(), /<button class="header-sign-out">/);
   // The account page shows the removed staff access and how to ask again.
   const accountPage = await (await call("/account", "GET", undefined, headers)).text();
   assert.match(accountPage, /Staff access removed/);
