@@ -273,7 +273,7 @@ test("an administrator resets someone else's lost authenticator, never their own
   assert.equal(f.store.one("SELECT count(*) AS n FROM account_authenticators WHERE id=?", f.member.id).n, 0);
   assert.equal(f.store.one("SELECT count(*) AS n FROM sessions WHERE id=?", f.member.id).n, 0);
   assert.equal(f.store.one("SELECT count(*) AS n FROM audit WHERE action='authenticator-reset' AND target=? AND actor=?", f.member.id, f.admin.id).n, 1);
-  assert.match(await (await f.call("/account", "GET", undefined, { cookie: memberSession.cookie })).text(), /<h1>Sign in<\/h1>/);
+  assert.match(await (await f.call("/account", "GET", undefined, { cookie: memberSession.cookie })).text(), /<h1>One account, all of Onesa<\/h1>/);
   // A stale form (old revision) and your own authenticator are refused.
   assert.equal((await f.call("/admin/change", "POST", new URLSearchParams({
     csrf, kind: "authenticator-reset", id: f.member.id, revision: String(revision),
