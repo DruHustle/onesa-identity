@@ -98,9 +98,11 @@ test("application names read well in the titles, and a rename is applied once an
   assert.deepEqual(await syncBranding(t.request), []);
 });
 
-test("the hosted sign-in logo is the company lockup Identity serves", () => {
-  assert.equal(theme.widget.logo_url, "https://account.onesa.eu/brand/v1/onesa-ug.svg");
-  assert.equal(theme.widget.logo_height, 44);
+test("the hosted sign-in logo is the company icon, which reads on the frozen template's light and dark pages", () => {
+  // The dark-ink onesa [UG] lockup (served at /brand/v1/onesa-ug.svg) vanishes on the five
+  // apps the frozen Free-plan template paints dark, so the theme keeps the boxed O icon.
+  assert.equal(theme.widget.logo_url, "https://onesa.eu/brand/icons/v1/onesa-company-180.png");
+  assert.equal(theme.widget.logo_height, 52);
 });
 
 test("the hosted sign-in template is generated from the product palettes and stays within Auth0 limits", async () => {

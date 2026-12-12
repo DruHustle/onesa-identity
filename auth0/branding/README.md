@@ -2,7 +2,7 @@
 
 Auth0's Free plan can't change the hosted page template, but it can change the theme, the prompt text and the application names. The hosted sign-in (auth.onesa.eu) is built from those three alone. It is one consistent Onesa page for every app:
 
-- **Logo:** the company lockup, onesa with the boxed UG. Identity serves it at `https://account.onesa.eu/brand/v1/onesa-ug.svg` from `src/brand/onesa-ug.svg`. Auth0 accepts only an HTTPS logo address. To change the image, add it under a new versioned path, because browsers keep each path for a day.
+- **Logo:** the company icon (`https://onesa.eu/brand/icons/v1/onesa-company-180.png`, the boxed O). It reads on every app's background, light or dark. The frozen template (below) still paints AI, Factory, Intranet, Logistics and Robot & Drone dark, and the dark-ink onesa [UG] lockup vanishes there. Identity also serves the lockup at `https://account.onesa.eu/brand/v1/onesa-ug.svg` (`src/brand/onesa-ug.svg`), ready for when a template can be removed. Auth0 accepts only an HTTPS logo address. To change an image, put it under a new versioned path, because browsers keep each path for a day.
 - **Colours:** the Onesa palette in `theme.json` (deep forest, green, navy and soft mint), with rounded cards and fields.
 - **Text:** `text.json` names the app on every sign-in and sign-up screen ("Sign in to ${clientName}", "Create your ${clientName} account", with the browser tab to match), in English and German. Descriptions stay plain. Password reset and email verification keep Auth0's plain defaults.
 - **App names:** `app-names.json` holds each Auth0 application's name, as shown in those titles and in email subjects. A client that several products share gets a name that fits them all ("Onesa Mobile", "Onesa"). The Account app is named "Onesa", so its sign-up reads "Create your Onesa account".
@@ -26,7 +26,8 @@ Apply merges Onesa's labels into each prompt's existing overrides, so labels it 
 
 - The template endpoint (`/api/v2/branding/templates/universal-login`) answers 402 on Free for reads and writes.
 - The template installed during the trial froze with outdated headers ("Smart Farmer", "PasoFi / An Onesa Mobile product").
-- On 2026-12-12 we recorded the pages it produced (`evidence/frozen-template-2026-12-12/`) and deleted it, with the owner's approval.
+- On 2026-12-12 we recorded the pages it produced (`evidence/frozen-template-2026-12-12/`). The owner approved deleting it, but the DELETE also answers 402 on Free, so it stays.
+- So its header bars stay above the sign-in card, keyed to each app's Auth0 client: "Smart Logistics / Supply chain operations", "Smart Farmer / An Onesa product", "Smart Factory / Industrial operations", and "PasoFi / An Onesa Mobile product" (also on the shared Onesa Mobile client). So do its per-app colours. Only the card's text, the application names and the theme can change.
 
 Keep the generator and its tests. Use it again only on a plan that allows templates, after saving the current page.
 
