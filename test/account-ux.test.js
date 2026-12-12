@@ -162,6 +162,48 @@ test("account security shows whether an authenticator is set up", async t => {
   assert.match(enrolled, /Test your authenticator<\/a>/);
 });
 
+test("expired PasoFi staff forms return to staff entry without continuing the old sign-in", async t => {
+  const f = await fixture(t);
+  const path = "/account/pasofi-authenticator";
+  const begin = async state => {
+    const started = await f.call("/internal/pasofi-authenticator/start", "POST", JSON.stringify({
+      subject: "auth0|member", clientId: "pasofi-web", audience: "https://api.pasofi.onesa.test",
+      continuation: "state", allowEnrollment: true,
+    }), { authorization: "Bearer " + policyKey });
+    assert.equal(started.status, 200);
+    const { ticket } = await started.json();
+    const bound = await f.call(path + "?" + new URLSearchParams({ ticket, state }));
+    const cookie = bound.headers.getSetCookie()[0].split(";")[0];
+    const html = await (await f.call(path, "GET", undefined, { cookie })).text();
+    const csrf = html.match(/name="csrf" value="([^"]+)"/)[1];
+    const actions = [...html.matchAll(/<form method="post" action="([^"]+)"/g)].map(match => match[1]);
+    return { cookie, actions, csrf };
+  };
+  const setup = await begin("initial-pasofi-staff-state");
+  const action = path + "?product=pasofi";
+  assert.deepEqual(setup.actions, [action]);
+  f.store.run("UPDATE pasofi_authenticator_flows SET expires=0");
+  for (const cookie of [setup.cookie, ""]) {
+    const response = await f.call(action, "POST", new URLSearchParams({ csrf: setup.csrf, code: "123456" }), { cookie, origin });
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.has("location"), false);
+    assert.equal(response.headers.has("set-cookie"), false);
+    const html = await response.text();
+    assert.ok(html.includes('href="https://pasofi.mobile.onesa.eu/admin">Back to PasoFi Staff</a>'));
+    assert.doesNotMatch(html, /initial-pasofi-staff-state|123456|\/continue\?|name="csrf"|Authenticator setup key/);
+  }
+  f.store.run("INSERT INTO account_authenticators VALUES(?,?,?,?)", f.account.id, "sealed", 0, Date.now());
+  const fresh = await begin("fresh-pasofi-staff-state");
+  assert.notEqual(fresh.csrf, setup.csrf);
+  assert.deepEqual(fresh.actions, [action, action], "both authenticator and backup forms retain the staff entry");
+  const stale = await f.call(action, "POST", new URLSearchParams({ csrf: setup.csrf, code: "123456" }), { cookie: fresh.cookie, origin });
+  assert.equal(stale.status, 403);
+  assert.match(await stale.text(), /Back to PasoFi Staff/);
+  const unknown = await f.call(path + "?product=other", "POST", "", { origin });
+  assert.equal(unknown.status, 400);
+  assert.doesNotMatch(await unknown.text(), /Back to PasoFi Staff/);
+});
+
 test("authenticator setup works on the phone that holds the app, and code pages say what to do when it's lost", async t => {
   const f = await fixture(t, { grants: [["portal", "administrator"]] });
   const startFlow = async state => {

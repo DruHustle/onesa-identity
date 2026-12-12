@@ -267,9 +267,11 @@ const deletionPath = "/account/delete";
 const backupCodesPath = "/account/backup-codes";
 const replaceAuthenticatorPath = "/account/authenticator/replace";
 const nextStep = (href, label) => '<p class="next"><a class="primary" href="' + esc(href) + '">' + esc(label) + "</a></p>";
-const stepExpired = (status = 400) => page("Sign-in took too long",
-  "<p>For your security, this step only lasts a few minutes. Go back to the app or website you were signing in to and start again.</p>" +
-  '<p class="muted"><a href="/account">Open your Onesa account</a></p>', status);
+const stepExpired = (status = 400, pasoFiStaff = false) => page("Sign-in took too long", pasoFiStaff
+  ? "<p>This verification has expired. Return to PasoFi Staff and sign in again for a new code check.</p>" +
+    nextStep("https://pasofi.mobile.onesa.eu/admin", "Back to PasoFi Staff")
+  : "<p>For your security, this step only lasts a few minutes. Go back to the app or website you were signing in to and start again.</p>" +
+    '<p class="muted"><a href="/account">Open your Onesa account</a></p>', status);
 const failureReference = () => randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
 const logSignInFailure = (reference, stage, errorClass = "Error") => {
   const safeClass = typeof errorClass === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(errorClass) ? errorClass : "Error";
@@ -887,10 +889,13 @@ export function createApp(store, env, client = authClient(env)) {
       }
       const browser = readCookie(req, "pasofi-authenticator");
       const flow = authenticator.showPasoFi(browser, now);
-      if (!flow) return stepExpired();
+      // All products share this endpoint. After the cookie expires, the form
+      // can select a fixed help link only. A live flow always owns the product.
+      if (!flow) return stepExpired(400, method === "POST" && url.search === "?product=pasofi");
       const product = flow.product ?? env.resources.get(flow.audience)?.product;
       useBrand(product);
       const isPasoFi = product === "pasofi";
+      const formPath = isPasoFi ? pasoFiFactorPath + "?product=pasofi" : pasoFiFactorPath;
       const isFarmer = product === "farmer" && flow.purpose === farmerMfaPurpose;
       const knownName = isPasoFi ? "PasoFi" : isFarmer ? "Onesa Farmer" : accountProducts.get(product)?.name;
       const productName = knownName ?? "your app";
@@ -910,10 +915,10 @@ export function createApp(store, env, client = authClient(env)) {
       if (method === "POST") {
         const input = new URLSearchParams(await req.text());
         if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), flow.csrf))
-          return isPasoFi ? page("Sign-in took too long", "<p>For your security, this step only lasts a few minutes. Sign in to PasoFi Staff again.</p>" +
-            nextStep("https://pasofi.mobile.onesa.eu/#staff", "Back to PasoFi Staff"), 403) : stepExpired(403);
+          return stepExpired(403, isPasoFi);
         const submitted = input.get("code") ?? "";
         const outcome = authenticator.verifyPasoFi(browser, submitted, now);
+        if (outcome.status === "expired") return stepExpired(400, isPasoFi);
         if (outcome.status === "verified") {
           const next = new URL("/continue", env.issuer);
           next.searchParams.set("state", outcome.state);
@@ -951,10 +956,10 @@ export function createApp(store, env, client = authClient(env)) {
         (flow.setupKey ? "" : '<p>Open your authenticator app and enter the 6-digit code it shows for Onesa.</p>') +
         '<p class="muted">Signed in as <strong><!--email_off-->' + esc(flow.email) + '<!--/email_off--></strong></p>' +
         authenticatorSetup(flow.email, flow.setupKey) + feedback + '<div class="authenticator-verification">' +
-        post(pasoFiFactorPath, flow.csrf,
+        post(formPath, flow.csrf,
           '<label>6-digit code<input name="code" required pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>' +
           '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>' +
-        (flow.setupKey ? "" : backupEntry(pasoFiFactorPath, flow.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
+        (flow.setupKey ? "" : backupEntry(formPath, flow.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
     }
     if (p === "/internal/signup-entry" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
