@@ -639,6 +639,13 @@ export function createApp(store, env, client = authClient(env)) {
   // launch registry keep their reviewed return URL.
   const launchLink = (product, tier) => env.productLinks?.get(launchKey(product, tier)) ??
     returns.get(returnKey(product, "web", tier));
+  // A product here accepts an authenticator code up to eight hours old, within
+  // the Auth0 browser session where it was entered, for sign-in and refresh.
+  // Internal staff tools always do. Another product opts in with
+  // `factorSession: true` once it asks for a fresh code before sensitive
+  // changes (docs/admin-sessions.md).
+  const factorSession = (resource, product = resource.product) =>
+    internalProducts.has(product) || resource.factorSession === true;
   // Resolve current grants without enrollment or any other registration write.
   // The same precedence governs issuance and a Farmer factor's start/finish.
   function currentProductDecision(actor, resource) {
@@ -870,10 +877,11 @@ export function createApp(store, env, client = authClient(env)) {
         return new Response(null, { status: 403 });
       const proof = authenticator.finishPasoFi(actor.id, clientId, audience, state, receipt, now, context);
       if (!proof) return new Response(null, { status: 403 });
-      // Internal staff tools reuse this code for the rest of the same Auth0
-      // browser session (eight hours at most); every other product still asks
-      // at each sign-in, because their own checks want proof under five minutes.
-      if (!farmerFactor && internalProducts.has(resource.product) && validAuthSession(session))
+      // Internal staff tools, and products that opted in, reuse this code for
+      // the rest of the same Auth0 browser session (eight hours at most). Every
+      // other product still asks at each sign-in, because its own checks want
+      // proof under five minutes.
+      if (!farmerFactor && factorSession(resource) && validAuthSession(session))
         authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now);
       return Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) });
     }
@@ -1018,12 +1026,14 @@ export function createApp(store, env, client = authClient(env)) {
       }
       const decision = currentProductDecision(actor, resource);
       if (!decision) return new Response(null, { status: 403 });
-      // A code verified earlier in this same Auth0 browser session, for an
-      // internal staff tool, stands for the session. Platform administrators
-      // returned above and always verify again.
+      // A code verified earlier in this same Auth0 browser session stands for
+      // the session, on a sign-in and on a refresh of its tokens, for an
+      // internal staff tool or a product that opted in. Platform
+      // administrators returned above and always verify again.
       const factorTime = decision.require_mfa === true && decision.platform_administrator !== true &&
-        internalProducts.has(decision.product) && authenticator?.staffFactor(actor.id, session, Date.now());
-      return Response.json(factorTime ? { ...decision, factor_time: Math.floor(factorTime / 1000) } : decision);
+        factorSession(resource, decision.product) && authenticator?.staffFactor(actor.id, session, Date.now());
+      return Response.json(factorTime
+        ? { ...decision, factor_time: Math.floor(factorTime / 1000), factor_session: true } : decision);
     }
     if (p === "/account/registration/resume" && method === "GET") {
       const resumes = browserResumes(req);
