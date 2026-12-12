@@ -1,35 +1,41 @@
 {
   "en": {
     "login": {
-      "title": "Sign in",
+      "pageTitle": "Sign in | ${clientName}",
+      "title": "Sign in to ${clientName}",
       "description": "Enter your email and password.",
       "signupActionLinkText": "Sign up"
     },
     "signup": {
-      "title": "Sign up",
+      "pageTitle": "Create account | ${clientName}",
+      "title": "Create your ${clientName} account",
       "description": "Enter your email and choose a password.",
       "loginActionLinkText": "Sign in",
       "email-in-use": "This email is already registered. Sign in instead.",
       "auth0-users-validation": "This email is already registered. Sign in instead."
     },
     "login-id": {
-      "title": "Sign in",
+      "pageTitle": "Sign in | ${clientName}",
+      "title": "Sign in to ${clientName}",
       "description": "Enter your email to continue.",
       "signupActionLinkText": "Sign up"
     },
     "login-password": {
-      "title": "Sign in",
+      "pageTitle": "Sign in | ${clientName}",
+      "title": "Sign in to ${clientName}",
       "description": "Enter your password to continue."
     },
     "signup-id": {
-      "title": "Sign up",
+      "pageTitle": "Create account | ${clientName}",
+      "title": "Create your ${clientName} account",
       "description": "Enter your email to get started.",
       "loginActionLinkText": "Sign in",
       "email-in-use": "This email is already registered. Sign in instead.",
       "auth0-users-validation": "This email is already registered. Sign in instead."
     },
     "signup-password": {
-      "title": "Choose a password",
+      "pageTitle": "Create account | ${clientName}",
+      "title": "Create your ${clientName} account",
       "description": "Choose a password to finish signing up.",
       "email-in-use": "This email is already registered. Sign in instead.",
       "auth0-users-validation": "This email is already registered. Sign in instead."
@@ -37,35 +43,41 @@
   },
   "de": {
     "login": {
-      "title": "Anmelden",
+      "pageTitle": "Anmelden | ${clientName}",
+      "title": "Bei ${clientName} anmelden",
       "description": "Gib deine E-Mail-Adresse und dein Passwort ein.",
       "signupActionLinkText": "Konto erstellen"
     },
     "signup": {
-      "title": "Konto erstellen",
+      "pageTitle": "Konto erstellen | ${clientName}",
+      "title": "Konto für ${clientName} erstellen",
       "description": "Gib deine E-Mail-Adresse ein und wähle ein Passwort.",
       "loginActionLinkText": "Anmelden",
       "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
       "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     },
     "login-id": {
-      "title": "Anmelden",
+      "pageTitle": "Anmelden | ${clientName}",
+      "title": "Bei ${clientName} anmelden",
       "description": "Gib deine E-Mail-Adresse ein.",
       "signupActionLinkText": "Konto erstellen"
     },
     "login-password": {
-      "title": "Anmelden",
+      "pageTitle": "Anmelden | ${clientName}",
+      "title": "Bei ${clientName} anmelden",
       "description": "Gib dein Passwort ein."
     },
     "signup-id": {
-      "title": "Konto erstellen",
+      "pageTitle": "Konto erstellen | ${clientName}",
+      "title": "Konto für ${clientName} erstellen",
       "description": "Gib deine E-Mail-Adresse ein.",
       "loginActionLinkText": "Anmelden",
       "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
       "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     },
     "signup-password": {
-      "title": "Passwort wählen",
+      "pageTitle": "Konto erstellen | ${clientName}",
+      "title": "Konto für ${clientName} erstellen",
       "description": "Wähle ein Passwort für dein Konto.",
       "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
       "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
