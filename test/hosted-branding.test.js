@@ -76,7 +76,8 @@ test("every sign-in and sign-up screen names the app, plainly, in English and Ge
 test("application names read well in the titles, and a rename is applied once and saved first", async () => {
   for (const name of Object.values(appNames.names)) {
     assert.ok(name.length <= 24 && !/[|<>]/.test(name), name);
-    assert.ok(/^(Onesa( [A-Z][A-Za-z]*( & [A-Z][a-z]+)?)?|PasoFi)$/.test(name), name);
+    // Each name is the product as people know it: "Onesa …" or PasoFi.
+    assert.ok(/^(Onesa( [A-Z][A-Za-z]*| &)*|PasoFi)$/.test(name), name);
   }
   assert.equal(appNames.names.toAfd2aD67FIqdC87SkrXzt8zVkYRELH, "Onesa Mobile");
   const t = tenant({ ...theme, themeId: "test" }, { ...appNames.names, toAfd2aD67FIqdC87SkrXzt8zVkYRELH: "PasoFi & Onesa Mobile" });

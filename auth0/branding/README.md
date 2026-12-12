@@ -1,23 +1,34 @@
-# Hosted Onesa Account
+# Hosted Onesa sign-in
 
-The production Auth0 Universal Login theme uses the shared Onesa identity palette (deep forest, green, navy and soft mint), the Onesa logo, and rounded cards and fields. The account application uses the same palette and interaction styling. English and German overrides cover the combined and identifier-first sign-in and registration screens. The application name is supplied by Auth0 for each transaction. Credential entry, MFA, recovery, account linking and approval follow their existing flows.
+Auth0's Free plan can't change the hosted page template, but it can change the theme, the prompt text and the application names. The hosted sign-in (auth.onesa.eu) is built from those three alone. It is one consistent Onesa page for every app:
 
-In the production Auth0 tenant language settings, keep English (`en`) as the default and enable German (`de`). Auth0 selects a supported language for each transaction using the requested `ui_locales` or the browser language. The branding sync manages translations for both languages; language enablement and the default remain tenant settings. [Auth0 Universal Login internationalization](https://auth0.com/docs/customize/internationalization-and-localization/universal-login-internationalization)
+- **Logo:** the company lockup, onesa with the boxed UG. Identity serves it at `https://account.onesa.eu/brand/v1/onesa-ug.svg` from `src/brand/onesa-ug.svg`. Auth0 accepts only an HTTPS logo address. To change the image, add it under a new versioned path, because browsers keep each path for a day.
+- **Colours:** the Onesa palette in `theme.json` (deep forest, green, navy and soft mint), with rounded cards and fields.
+- **Text:** `text.json` names the app on every sign-in and sign-up screen ("Sign in to ${clientName}", "Create your ${clientName} account", with the browser tab to match), in English and German. Descriptions stay plain. Password reset and email verification keep Auth0's plain defaults.
+- **App names:** `app-names.json` holds each Auth0 application's name, as shown in those titles and in email subjects. A client that several products share gets a name that fits them all ("Onesa Mobile", "Onesa").
 
-From the repository root with Node 24, supply a short-lived Onesa management token in the environment through your credential manager. Use audience `https://onesa.eu.auth0.com/api/v2/` with `read:branding` and `read:prompts`; applying changes also requires `update:branding` and `update:prompts`.
+Each product's own look stays on our pages: account.onesa.eu (`src/brands.js`) and the product's own entry screens.
+
+In the production tenant's language settings, keep English (`en`) as the default and enable German (`de`). Auth0 picks the language from `ui_locales` or the browser. [Auth0 Universal Login internationalization](https://auth0.com/docs/customize/internationalization-and-localization/universal-login-internationalization)
+
+From the repository root with Node 24, either log in with the `auth0` CLI or set `AUTH0_MANAGEMENT_TOKEN`. The token needs `read:branding`, `read:prompts` and `read:clients`. Applying also needs `update:branding`, `update:prompts` and `update:clients`.
 
 ```sh
-node auth0/branding/sync.js --check
-node auth0/branding/sync.js --apply
+node auth0/branding/sync.js --check                     # dry run: lists what differs, exit 1 if anything does
+node auth0/branding/sync.js --apply ../_auth0-backups/x  # saves each object it changes there first, then verifies
 ```
 
-The command reads `AUTH0_MANAGEMENT_TOKEN`. Check mode reports differences with exit code 1. Apply updates the default theme and merges each prompt's owned labels into the existing language overrides, then reads them back. Rerun after an interruption. Coordinate theme and prompt edits with other tenant administrators while applying. Review by entering a protected application and following its sign-up link. Custom text alone does not enable registration on a connection or approve access to a product.
+Apply merges Onesa's labels into each prompt's existing overrides, so labels it doesn't own are kept. Rerun it after an interruption. Roll back by sending the saved `*-before.json` files back: `PATCH /branding/themes/{id}`, `PUT /prompts/{prompt}/custom-text/{language}`, and `PATCH /clients/{id}` with `{"name": …}`. Custom text alone doesn't enable registration on a connection, or approve access to a product.
 
-## Per-app sign-in page
+## Per-app page template (parked on Free)
 
-`template.js` generates `universal-login.liquid`, the page template that gives the hosted sign-in the look of the app a person came from. Auth0 paints the focused field's label in the focus colour, so the generator uses an app's focus colour only when it reads as text (4.5:1) on the form, and otherwise the app's link colour. The default theme's `base_focus_color` follows the same rule.
+`template.js` generates `universal-login.liquid`, a page template that dressed the hosted sign-in in the look of the app a person came from. It is **parked**:
 
-On the Free plan the page-template endpoint (`/api/v2/branding/templates/universal-login`) answers 402 "A paid subscription is required" for reads and writes (checked 2026-12-09). The template already on the tenant keeps serving, but it can be neither read back nor replaced; the theme and prompt text (`sync.js`) can still be applied. Apply the regenerated template with `PUT` on that endpoint (`{"template": "…"}`) only once the tenant allows it, after saving the current one.
+- The template endpoint (`/api/v2/branding/templates/universal-login`) answers 402 on Free for reads and writes.
+- The template installed during the trial froze with outdated headers ("Smart Farmer", "PasoFi / An Onesa Mobile product").
+- On 2026-12-12 we recorded the pages it produced (`evidence/frozen-template-2026-12-12/`) and deleted it, with the owner's approval.
+
+Keep the generator and its tests. Use it again only on a plan that allows templates, after saving the current page.
 
 ## Account emails
 

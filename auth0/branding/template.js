@@ -1,3 +1,5 @@
+// PARKED on Auth0's Free plan (the template endpoint answers 402; the frozen
+// trial template was recorded and deleted on 2026-12-12, see README.md).
 // Builds the Universal Login page template (auth.onesa.eu) so the hosted
 // sign-in wears the look of the app a person came from, using the same
 // palettes as the Account pages (src/brands.js). Auth0 tells the template
