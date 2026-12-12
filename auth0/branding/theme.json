@@ -63,9 +63,9 @@
   },
   "widget": {
     "header_text_alignment": "center",
-    "logo_height": 44,
+    "logo_height": 52,
     "logo_position": "center",
-    "logo_url": "https://account.onesa.eu/brand/v1/onesa-ug.svg",
+    "logo_url": "https://onesa.eu/brand/icons/v1/onesa-company-180.png",
     "social_buttons_layout": "bottom"
   }
 }
