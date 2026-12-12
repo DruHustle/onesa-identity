@@ -5,7 +5,7 @@ Auth0's Free plan can't change the hosted page template, but it can change the t
 - **Logo:** the company lockup, onesa with the boxed UG. Identity serves it at `https://account.onesa.eu/brand/v1/onesa-ug.svg` from `src/brand/onesa-ug.svg`. Auth0 accepts only an HTTPS logo address. To change the image, add it under a new versioned path, because browsers keep each path for a day.
 - **Colours:** the Onesa palette in `theme.json` (deep forest, green, navy and soft mint), with rounded cards and fields.
 - **Text:** `text.json` names the app on every sign-in and sign-up screen ("Sign in to ${clientName}", "Create your ${clientName} account", with the browser tab to match), in English and German. Descriptions stay plain. Password reset and email verification keep Auth0's plain defaults.
-- **App names:** `app-names.json` holds each Auth0 application's name, as shown in those titles and in email subjects. A client that several products share gets a name that fits them all ("Onesa Mobile", "Onesa").
+- **App names:** `app-names.json` holds each Auth0 application's name, as shown in those titles and in email subjects. A client that several products share gets a name that fits them all ("Onesa Mobile", "Onesa"). The Account app is named "Onesa", so its sign-up reads "Create your Onesa account".
 
 Each product's own look stays on our pages: account.onesa.eu (`src/brands.js`) and the product's own entry screens.
 
