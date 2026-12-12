@@ -59,6 +59,8 @@ test("Open links go to each product's start page, not its sign-up return page", 
   assert.equal(links.get(launchKey("portal", "admin")), "https://portal.onesa.eu/admin");
   assert.equal(links.get(launchKey("portal", "user")), "https://portal.onesa.eu/intranet");
   assert.equal(links.get(launchKey("pasofi", "user")), "https://pasofi.mobile.onesa.eu/");
+  assert.equal(links.get(launchKey("factory", "user")), "https://factory.onesa.eu/#/login?signin=onesa");
+  assert.equal(links.get(launchKey("factory", "admin")), "https://factory.onesa.eu/#/login?signin=onesa&returnTo=%23%2Fusers");
   assert.equal(productLaunchLinks("https://identity-staging.onesa.test").size, 0);
   for (const url of links.values()) {
     assert.equal(new URL(url).protocol, "https:");
