@@ -103,9 +103,11 @@ const auditHash = (previous, row) =>
     row.detail,
   ]));
 // Retention (GDPR Art. 5(1)(e), storage limitation): security history and
-// finished deletion records stay until the end of the third year after the
-// event, the limitation period for legal claims (§§ 195, 199 BGB), then go.
-export const retentionCutoff = now => Date.UTC(new Date(now).getUTCFullYear() - 3, 0, 1);
+// finished deletion records stay for 12 months after the event, then go.
+export const retentionCutoff = now => {
+  const day = new Date(now);
+  return Date.UTC(day.getUTCFullYear() - 1, day.getUTCMonth(), day.getUTCDate());
+};
 export const mailKeepFor = 7 * 86400000;
 export class Rejected extends Error {}
 const check = (condition, message) => {
