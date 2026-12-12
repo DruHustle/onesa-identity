@@ -67,3 +67,12 @@ test("account emails carry the lockup as text, without the old tagline", () => {
   assert.equal(look.word, "account");
   assert.ok(contrast(look.wordInk, look.headerBg) >= 4.5);
 });
+
+test("the boxed UG matches the main Onesa logo: 2.22 by 1.8 of 6px-minimum letters, on the baseline", async () => {
+  const html = await render("/access?product=portal&role=administrator");
+  const rule = html.match(/\.lockup-ug \{[^}]*\}/)[0];
+  for (const part of ["width: 2.22em", "height: 1.8em", "font-size: max(.14em, .375rem)", "border: max(1px, .13em) solid currentColor", "vertical-align: baseline", "overflow: hidden"])
+    assert.ok(rule.includes(part), part);
+  const email = emailTemplates()[0].body;
+  assert.match(email, /width:14px;height:11px;[^"]*border:1px solid \{\{ e_headerInk \}\};font-size:6px;[^"]*">UG<\/span>/);
+});

@@ -249,8 +249,10 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .lockup .brand-mark svg { width: 1.25em; height: 1.25em; }
       .lockup-text { min-width: 0; }
       .lockup-product { margin-left: .65em; font-size: min(.43em, 3.6vw); font-weight: 400; letter-spacing: .01em; color: var(--word-ink); }
-      /* A square box whose bottom edge sits on the baseline (overflow:hidden puts an inline-block's baseline at its bottom). */
-      .lockup-ug { display: inline-block; box-sizing: border-box; width: 2em; height: 2em; overflow: hidden; margin-left: .5em; border: 1.5px solid currentColor; font-size: .34em; font-weight: 800; letter-spacing: 0; line-height: calc(2em - 3px); text-align: center; vertical-align: baseline; }
+      /* The boxed UG of the main Onesa logo, as the Company Portal draws it (onesa-portal-base.css): a box 2.22 by 1.8
+         of the UG letters, which are .14 of "onesa" but never under 6px, and its bottom edge on the baseline
+         (overflow:hidden puts an inline-block's baseline at its bottom). */
+      .lockup-ug { display: inline-block; box-sizing: border-box; width: 2.22em; height: 1.8em; overflow: hidden; margin-left: .3em; border: max(1px, .13em) solid currentColor; font-size: max(.14em, .375rem); font-weight: 800; letter-spacing: .02em; line-height: calc(1.8em - 2 * max(1px, .13em)); text-align: center; vertical-align: baseline; }
       .brand-via { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--muted); }
 </style></head><body>
     ${brand.product ? '<div class="brand-band">' : ""}<header>${lockup(brand)}
