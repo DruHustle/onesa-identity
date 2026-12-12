@@ -21,7 +21,8 @@ refreshes, so administrators sign in again after five minutes.
 ## Portal browser preference
 
 On the Portal code screen, select **Trust this browser for up to 8 hours** on
-a private device to reuse verification within that Auth0 session. Leaving it
+a private device to reuse verification within that Auth0 session. Portal trust
+is separate from existing verification in other products. Leaving it
 unchecked clears remembered staff verification for that session when the
 challenge completes. Enrollment and recovery codes cannot grant trust.
 Platform administrator sign-ins and sensitive operations still need fresh

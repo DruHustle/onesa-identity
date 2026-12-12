@@ -9,7 +9,9 @@ const limitWindow = 600000;
 export const staffFactorSession = 8 * 3600 * 1000;
 export const validAuthSession = session =>
   typeof session === "string" && session.length >= 8 && session.length <= 512;
-const sessionHash = session => digest("auth0-session:" + session);
+// A Portal opt-in cannot be inferred from an older or another product's session.
+const sessionHash = (session, product) =>
+  digest((product === "portal" ? "portal-auth0-session:" : "auth0-session:") + session);
 // Backup codes: ten one-time codes for when the phone is lost. 10 characters
 // from 32 letters and digits (no 0/O or 1/I) is 50 bits each. Only a keyed
 // hash is stored, so the database alone can't be used to guess them.
@@ -236,22 +238,23 @@ export function accountAuthenticator(store, key) {
     // Bound to the person and to the Auth0 session of the browser that entered
     // the code: another device, or a new sign-in after sign-out, has another
     // session and must enter its own code.
-    rememberStaffFactor(id, session, verifiedAt, now) {
+    rememberStaffFactor(id, session, verifiedAt, now, product) {
       if (!validAuthSession(session) || !Number.isSafeInteger(verifiedAt) || verifiedAt > now) return;
       store.run("DELETE FROM staff_factor_sessions WHERE verified_at<=?", now - staffFactorSession);
       store.run(`INSERT INTO staff_factor_sessions VALUES(?,?,?)
         ON CONFLICT(session_hash) DO UPDATE SET id=excluded.id, verified_at=excluded.verified_at`,
-      sessionHash(session), id, verifiedAt);
+      sessionHash(session, product), id, verifiedAt);
     },
     forgetStaffFactor(id, session) {
       if (validAuthSession(session))
-        store.run("DELETE FROM staff_factor_sessions WHERE id=? AND session_hash=?", id, sessionHash(session));
+        store.run("DELETE FROM staff_factor_sessions WHERE id=? AND session_hash IN (?,?)",
+          id, sessionHash(session), sessionHash(session, "portal"));
     },
-    staffFactor(id, session, now) {
+    staffFactor(id, session, now, product) {
       if (!validAuthSession(session)) return undefined;
       return store.one(`SELECT verified_at FROM staff_factor_sessions
         WHERE session_hash=? AND id=? AND verified_at>? AND verified_at<=?`,
-      sessionHash(session), id, now - staffFactorSession, now)?.verified_at;
+      sessionHash(session, product), id, now - staffFactorSession, now)?.verified_at;
     },
     finishPasoFi(id, client, audience, state, receipt, now, context = {}) {
       const receiptHash = receipt ? digest(receipt) : null;

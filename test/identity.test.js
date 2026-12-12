@@ -3399,7 +3399,7 @@ test("Portal requires explicit browser trust after enrolment and binds it to thi
   const docs = "https://api.docs.onesa.test", drone = "https://api.drone.onesa.test";
   const resources = new Map([
     [docs, { product: "portal", clients: ["intranet-web"] }],
-    [drone, { product: "drone", clients: ["drone-web"] }],
+    [drone, { product: "drone", clients: ["drone-web"], factorSession: true }],
   ]);
   const { call, store, admin } = await fixture(t, { authenticatorKey: Buffer.alloc(32, 7), resources });
   const actor = store.register(env.issuer, "oidc|docs-editor", "docs-editor@example.test");
@@ -3414,6 +3414,10 @@ test("Portal requires explicit browser trust after enrolment and binds it to thi
     return response.json();
   };
   const browser = "auth0-session-of-the-editors-laptop";
+  // A pre-existing verification for a different product is not a Portal opt-in.
+  const earlier = Date.now() - 60000;
+  store.run("INSERT INTO staff_factor_sessions VALUES(?,?,?)", digest("auth0-session:" + browser), actor.id, earlier);
+  assert.equal((await decide(drone, "drone-web", browser)).factor_time, Math.floor(earlier / 1000));
   const before = await decide(docs, "intranet-web", browser);
   assert.equal(before.require_mfa, true);
   assert.equal(before.factor_time, undefined);
@@ -3451,5 +3455,6 @@ test("Portal requires explicit browser trust after enrolment and binds it to thi
     const proof = await (await service("finish", { state, session: browser })).json();
     assert.equal((await decide(docs, "intranet-web", browser)).factor_time, trustBrowser === "yes" ? proof.mfaTime : undefined);
     assert.equal((await decide(docs, "intranet-web", "another-browser")).factor_time, undefined);
+    assert.equal((await decide(drone, "drone-web", browser)).factor_time, undefined);
   }
 });
