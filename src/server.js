@@ -96,6 +96,7 @@ export function configuration(env) {
       resource.product === "identity" ||
       (resource.platformAdmin !== undefined &&
         (typeof resource.platformAdmin !== "boolean" || !products[resource.product].includes("administrator"))) ||
+      (resource.factorSession !== undefined && typeof resource.factorSession !== "boolean") ||
       (resource.sharedAdminRole !== undefined &&
         (!configurableAdminRoles.has(resource.product) ||
           !["admin", "administrator"].includes(resource.sharedAdminRole))) ||
@@ -147,7 +148,8 @@ export function configuration(env) {
         throw Error("Invalid shared audience registry");
       resource.members = members.map(member => {
         if (!member || typeof member !== "object" || Array.isArray(member) ||
-            Object.keys(member).some(key => !["product", "clients", "callbacks", "enrollmentCallbacks"].includes(key)) ||
+            Object.keys(member).some(key => !["product", "clients", "callbacks", "enrollmentCallbacks", "factorSession"].includes(key)) ||
+            (member.factorSession !== undefined && typeof member.factorSession !== "boolean") ||
             !group.has(member.product) || seen.has(member.product) ||
             !Array.isArray(member.clients) || !member.clients.length ||
             member.clients.some(c => typeof c !== "string" || !c || c.trim() !== c || c.length > 256) ||
@@ -163,6 +165,7 @@ export function configuration(env) {
         for (const callback of member.callbacks) callbacks.add(callback);
         return Object.freeze({
           product: member.product, clients: [...member.clients], callbacks: [...member.callbacks],
+          ...(member.factorSession === true ? { factorSession: true } : {}),
           ...(member.enrollmentCallbacks ? { enrollmentCallbacks: member.enrollmentCallbacks.map(callback =>
             Object.freeze({ client: callback.client, redirectUri: callback.redirectUri })) } : {}),
         });

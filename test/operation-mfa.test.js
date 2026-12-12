@@ -331,12 +331,12 @@ test("an internal staff tool reuses a code from the same Auth0 session for eight
     assert.equal(strict.redirects.length, 1);
     assert.deepEqual(strict.claims, {});
   }
-  // A refresh sends no session and is still refused for these roles.
+  // A refresh names its session; with no code remembered there it is refused.
   answer = { ...decision, product: "internal-documents", roles: ["editor"], require_mfa: true };
   const renewal = signIn({ transaction: { protocol: "oauth2-refresh-token" } });
   await policy.onExecutePostLogin(renewal.event, renewal.api);
   assert.equal(renewal.denials.length, 1);
-  assert.deepEqual(bodies.at(-1), ["/internal/decision", undefined]);
+  assert.deepEqual(bodies.at(-1), ["/internal/decision", "auth0-session-of-the-editors-laptop"]);
   // The code entered after a redirect is recorded against this session.
   const entered = signIn({ transaction: { acr_values: [mfa] } });
   await policy.onExecutePostLogin(entered.event, entered.api);
@@ -345,6 +345,98 @@ test("an internal staff tool reuses a code from the same Auth0 session for eight
   assert.deepEqual(entered.denials, []);
   assert.deepEqual(bodies.filter(([path]) => path.endsWith("/finish")).at(-1), ["/internal/pasofi-authenticator/finish", "auth0-session-of-the-editors-laptop"]);
   assert.ok(now - entered.claims[ns + "mfa_time"] <= 1);
+});
+
+test("a refresh keeps the session's code for eight hours for staff tools and opted-in products, and nothing else", async t => {
+  const now = Math.floor(Date.now() / 1000);
+  let answer;
+  const bodies = [], logs = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    bodies.push([new URL(url).pathname, JSON.parse(options.body).session]);
+    return Response.json(answer);
+  });
+  t.mock.method(console, "log", line => logs.push(line));
+  const refresh = (changes = {}) => {
+    const f = fixture();
+    Object.assign(f.transaction, { protocol: "oauth2-refresh-token", acr_values: [], prompt: [] }, changes.transaction);
+    f.event.request.query = {};
+    f.event.session = "session" in changes ? changes.session : { id: "auth0-session-of-the-admins-laptop" };
+    f.event.authentication.methods = [{ name: "pwd", timestamp: new Date(Date.now() - 7200000).toISOString() }];
+    f.api.redirect = { canRedirect: () => false, sendUserTo: () => assert.fail("a refresh cannot redirect") };
+    return f;
+  };
+  const staff = { ...decision, product: "internal-documents", roles: ["editor"], require_mfa: true };
+  const admin = { ...decision, product: "factory", roles: ["administrator"], require_mfa: true };
+  // An internal staff tool, and a product that opted in, keep the real code time.
+  for (const kept of [
+    { ...staff, factor_time: now - 3600, factor_session: true },
+    { ...staff, factor_time: now - 3600 },
+    { ...admin, factor_time: now - 7 * 3600, factor_session: true },
+    // A refresh token from a step-up sign-in still renews.
+    { ...admin, factor_time: now - 600, factor_session: true, transaction: { acr_values: [mfa] } },
+  ]) {
+    const { transaction, ...body } = kept;
+    answer = body;
+    const f = refresh({ transaction });
+    await policy.onExecutePostLogin(f.event, f.api);
+    assert.deepEqual(f.denials, []);
+    assert.equal(f.claims[ns + "mfa_time"], body.factor_time);
+    assert.deepEqual(f.claims[ns + "products"], [body.product]);
+    assert.deepEqual(f.claims[ns + "roles"], body.roles);
+    assert.deepEqual(bodies.at(-1), ["/internal/decision", "auth0-session-of-the-admins-laptop"]);
+    assert.equal(logs.at(-1), "onesa refresh: session named, factor kept");
+  }
+  // Refused: a product that has not opted in, no code in this session (another
+  // session, an authenticator reset, sign-out), a code older than eight hours
+  // or in the future, no session at all, and a platform administrator.
+  for (const [refused, changes] of [
+    [{ ...admin, factor_time: now - 60 }],
+    [admin],
+    [staff],
+    [{ ...admin, factor_time: now - 8 * 3600 - 5, factor_session: true }],
+    [{ ...admin, factor_time: now + 60, factor_session: true }],
+    [{ ...admin, factor_time: "yesterday", factor_session: true }],
+    [{ ...admin, factor_time: now - 60, factor_session: true }, { session: undefined }],
+    [{ ...admin, factor_time: now - 60, factor_session: true }, { session: { id: "short" } }],
+    [{ ...decision, roles: ["administrator"], require_mfa: true, platform_administrator: true, factor_time: now - 60, factor_session: true }],
+  ]) {
+    answer = refused;
+    const f = refresh(changes);
+    await policy.onExecutePostLogin(f.event, f.api);
+    assert.equal(f.denials.length, 1, JSON.stringify(refused));
+    assert.equal(f.claims[ns + "user_id"], undefined);
+    assert.equal(f.claims[ns + "mfa_time"], undefined);
+  }
+  assert.equal(logs.at(-3), "onesa refresh: session absent, factor missing");
+  // The log line names no person, session or product.
+  for (const line of logs) assert.match(line, /^onesa refresh: session (named|absent), factor (kept|missing)$/);
+  // PasoFi staff renew by PasoFi's own rules: no factor time is asserted.
+  answer = { ...decision, product: "pasofi", roles: ["agent"], require_mfa: true, factor_time: now - 60, factor_session: true };
+  const pasofi = refresh();
+  await policy.onExecutePostLogin(pasofi.event, pasofi.api);
+  assert.deepEqual(pasofi.denials, []);
+  assert.equal(pasofi.claims[ns + "mfa_time"], undefined);
+  // On sign-in, an opted-in product reuses the session's code too, and its
+  // step-up request (the multi-factor ACR) always asks for a new one.
+  answer = { ...admin, factor_time: now - 3600, factor_session: true };
+  for (const [acr_values, fresh] of [[[], false], [[mfa], true]]) {
+    const f = refresh({ transaction: { protocol: "oidc-basic-profile", acr_values } });
+    const redirects = [];
+    f.api.redirect = { canRedirect: () => true, sendUserTo: (to, params) => redirects.push([to, params]) };
+    t.mock.method(globalThis, "fetch", async url => new URL(url).pathname === "/internal/decision"
+      ? Response.json(answer) : Response.json({ ticket: "E".repeat(43) }));
+    await policy.onExecutePostLogin(f.event, f.api);
+    assert.deepEqual(f.denials, []);
+    assert.equal(redirects.length, fresh ? 1 : 0);
+    assert.equal(f.claims[ns + "mfa_time"], fresh ? undefined : now - 3600);
+  }
+  // A customer refresh logs nothing.
+  answer = { ...decision, product: "factory", roles: ["user"] };
+  const before = logs.length;
+  const customer = refresh();
+  await policy.onExecutePostLogin(customer.event, customer.api);
+  assert.deepEqual(customer.denials, []);
+  assert.equal(logs.length, before);
 });
 
 test("a verified Onesa Account sign-in needs no policy call, as in production", async t => {

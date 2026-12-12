@@ -20,11 +20,15 @@ Product APIs validate the access token's issuer, audience, expiry and RS256
 signature. The signed `user_id`, `products` and `roles` claims identify the
 account and the permitted product role. Staff and admin entry requires a
 second factor. Sensitive operations require a fresh factor in the appropriate
-authorization context.
+authorization context. [Admin sessions and step-up](admin-sessions.md) explains
+how a product keeps administrators signed in for up to eight hours and asks
+for a fresh code only before sensitive changes.
 
 The session target is a five-minute access token and rotating refresh tokens
 with a 30-day idle and absolute limit. A refresh rechecks the existing grant
-and cannot enroll an account. Web backends keep tokens encrypted server-side
+and cannot enroll an account. For a role that needs a second factor, a refresh
+succeeds only while the code from its sign-in session still counts (see
+[Admin sessions and step-up](admin-sessions.md)). Web backends keep tokens encrypted server-side
 behind an opaque secure cookie. Native clients use platform-protected
 credentials or an opaque session with server-side token storage. Sign-out
 clears the local session, revokes the refresh token and ends the provider

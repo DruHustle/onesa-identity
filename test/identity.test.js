@@ -166,6 +166,14 @@ test("resource registry rejects missing, non-HTTPS and ambiguous audiences", () 
       }),
     /Invalid resource registry/,
   );
+  // A product opts in to eight-hour admin sessions with a plain boolean.
+  const opted = configuration({ ...base, RESOURCE_CLIENTS_JSON: JSON.stringify({
+    "https://api.factory.onesa.eu": { product: "factory", clients: ["factory-web"], factorSession: true } }) });
+  assert.equal(opted.resources.get("https://api.factory.onesa.eu").factorSession, true);
+  for (const factorSession of ["true", 1, null])
+    assert.throws(() => configuration({ ...base, RESOURCE_CLIENTS_JSON: JSON.stringify({
+      "https://api.factory.onesa.eu": { product: "factory", clients: ["factory-web"], factorSession } }) }),
+    /Invalid resource registry/, String(factorSession));
 });
 
 test("internal staff tools can share one audience, selected by the exact registered callback", async t => {
@@ -564,6 +572,12 @@ test("PasoFi and Mobile share one audience: the callback or a named refresh sele
     JSON.stringify(change));
   assert.throws(() => config({ product: "ai", clients: [web], members: [{ product: "mobile", clients: [web], callbacks: [mobileWeb] }] }),
     /Invalid shared audience registry/);
+  // A member opts in on its own; the entry's product does not inherit it.
+  assert.throws(() => config({ ...entry, members: [{ ...mobile, factorSession: "yes" }] }), /Invalid shared audience registry/);
+  const optedMember = config({ ...entry, members: [{ ...mobile, factorSession: true }] }).resources.get(audience);
+  assert.equal(optedMember.members[0].factorSession, true);
+  assert.equal(optedMember.factorSession, undefined);
+  assert.equal(config(entry).resources.get(audience).members[0].factorSession, undefined);
   const { resources, policyKey } = config(entry);
   const { store } = await fixture(t, { resources, policyKey });
   const app = createApp(store, { ...env, resources, policyKey }, {});
@@ -1923,6 +1937,85 @@ test("an internal staff tool's code lasts its own Auth0 session for eight hours,
   store.change(admin.id, actor.id, revision, { kind: "status", status: "suspended" });
   assert.equal((await call("/internal/decision", "POST",
     JSON.stringify({ subject: "oidc|docs-editor", audience: docs, client: "intranet-web", session: browser }), key)).status, 403);
+});
+
+test("a product that opts in keeps an administrator's code through refresh for eight hours, in that session only", async t => {
+  const drone = "https://api.drone.onesa.test", robot = "https://api.robot.onesa.test";
+  const resources = new Map([
+    [drone, { product: "drone", clients: ["drone-web"], factorSession: true }],
+    [robot, { product: "robot", clients: ["robot-web"] }],
+  ]);
+  const { call, store, admin } = await fixture(t, { authenticatorKey: Buffer.alloc(32, 7), resources });
+  const actor = store.register(env.issuer, "oidc|drone-admin", "drone-admin@example.test");
+  store.change(admin.id, actor.id, actor.revision, { kind: "status", status: "active" });
+  store.change(admin.id, actor.id, actor.revision + 1, { kind: "grant", product: "drone", role: "administrator", status: "active" });
+  store.change(admin.id, actor.id, actor.revision + 2, { kind: "grant", product: "robot", role: "administrator", status: "active" });
+  const key = { authorization: "Bearer " + env.policyKey };
+  // A refresh sends the subject, audience, client and session, and no redirect URI.
+  const decide = async (audience, client, session) => {
+    const response = await call("/internal/decision", "POST",
+      JSON.stringify({ subject: "oidc|drone-admin", audience, client, session }), key);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const browser = "auth0-session-of-the-drone-admins-laptop";
+  const enterCode = async (audience, client, state, session) => {
+    const step = "/account/pasofi-authenticator";
+    const service = (phase, values) => call("/internal/pasofi-authenticator/" + phase, "POST",
+      JSON.stringify({ subject: "oidc|drone-admin", clientId: client, audience, continuation: "state", ...values }), key);
+    const { ticket } = await (await service("start", { allowEnrollment: true })).json();
+    const begun = await call(step + "?ticket=" + ticket + "&state=" + state);
+    const cookies = { cookie: begun.headers.getSetCookie()[0].split(";")[0], origin: env.origin };
+    const html = await (await call(step, "GET", undefined, cookies)).text();
+    const csrf = html.match(/name="csrf" value="([^"]+)"/)[1];
+    const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7 ]+)</)?.[1].replaceAll(" ", "");
+    if (setupKey) {
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+      const bits = Array.from(setupKey, char => alphabet.indexOf(char).toString(2).padStart(5, "0")).join("");
+      enterCode.raw = Buffer.from(bits.match(/[01]{8}/g).map(value => parseInt(value, 2)));
+    }
+    enterCode.step = (enterCode.step ?? Math.floor(Date.now() / 30000)) + 1;
+    const code = authenticatorCode(enterCode.raw, enterCode.step - 1);
+    assert.equal((await call(step, "POST", new URLSearchParams({ csrf, code }).toString(), cookies)).status, 200);
+    const finished = await service("finish", { state, session });
+    assert.equal(finished.status, 200);
+    return (await finished.json()).mfaTime;
+  };
+  assert.equal((await decide(drone, "drone-web", browser)).factor_time, undefined);
+  const mfaTime = await enterCode(drone, "drone-web", "drone-state-from-the-original-auth0-transaction", browser);
+
+  // Every refresh in that session keeps the real code time, and says so.
+  const kept = await decide(drone, "drone-web", browser);
+  assert.equal(kept.require_mfa, true);
+  assert.equal(kept.factor_time, mfaTime);
+  assert.equal(kept.factor_session, true);
+  assert.deepEqual(kept.roles, ["administrator"]);
+  // Another session, or none, has nothing to keep.
+  for (const other of ["auth0-session-of-a-stolen-phone", undefined])
+    assert.equal((await decide(drone, "drone-web", other)).factor_time, undefined);
+  // A product that has not opted in keeps asking at each sign-in, even in the same session.
+  const strict = await decide(robot, "robot-web", browser);
+  assert.equal(strict.factor_time, undefined);
+  assert.equal(strict.factor_session, undefined);
+  assert.equal(store.one("SELECT count(*) AS n FROM staff_factor_sessions").n, 1);
+  // A code entered for that product is not remembered either.
+  await enterCode(robot, "robot-web", "robot-state-from-the-original-auth0-transaction", "auth0-session-of-the-robot-tab");
+  assert.equal(store.one("SELECT count(*) AS n FROM staff_factor_sessions").n, 1);
+
+  // After eight hours the code no longer counts.
+  store.run("UPDATE staff_factor_sessions SET verified_at=? WHERE id=?", Date.now() - 8 * 3600 * 1000 - 1000, actor.id);
+  assert.equal((await decide(drone, "drone-web", browser)).factor_time, undefined);
+  // An authenticator reset ends every remembered code at once.
+  store.run("UPDATE staff_factor_sessions SET verified_at=? WHERE id=?", Date.now() - 60000, actor.id);
+  assert.ok((await decide(drone, "drone-web", browser)).factor_time);
+  store.resetAuthenticator(admin.id, actor.id, store.one("SELECT revision FROM accounts WHERE id=?", actor.id).revision);
+  assert.equal(store.one("SELECT count(*) AS n FROM staff_factor_sessions WHERE id=?", actor.id).n, 0);
+  assert.equal((await decide(drone, "drone-web", browser)).factor_time, undefined);
+  // A removed role gets no decision at all.
+  store.change(admin.id, actor.id, store.one("SELECT revision FROM accounts WHERE id=?", actor.id).revision,
+    { kind: "grant", product: "drone", role: "administrator", status: "revoked" });
+  assert.equal((await call("/internal/decision", "POST",
+    JSON.stringify({ subject: "oidc|drone-admin", audience: drone, client: "drone-web", session: browser }), key)).status, 403);
 });
 
 test("Portal administrator has no Identity access; stale MFA and forged form denied", async (t) => {
