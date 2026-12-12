@@ -76,3 +76,21 @@ test("the boxed UG matches the main Onesa logo: 2.22 by 1.8 of 6px-minimum lette
   const email = emailTemplates()[0].body;
   assert.match(email, /width:14px;height:11px;[^"]*border:1px solid \{\{ e_headerInk \}\};font-size:6px;[^"]*">UG<\/span>/);
 });
+
+test("Onesa Mobile pages show Mobile's own three-bar mark on its deep-green tile", async () => {
+  const html = await render("/access?product=mobile&role=administrator");
+  assert.match(header(html), /aria-label="Onesa Mobile"><span class="brand-mark brand-mark-full" aria-hidden="true"><svg viewBox="0 0 64 64" fill="currentColor"[^>]*><g transform="translate\(20\.188 17\) skewX\(-12\)">(<rect [^>]*\/>){3}<\/g><\/svg><\/span>/);
+  assert.match(html, /--mark-bg: #103C35;/);
+  // Other products keep their tile in their accent colour.
+  assert.match(await render("/access?product=farmer&role=administrator"), /--mark-bg: #00703C;/);
+});
+
+test("hosted sign-in taglines use each product's own line, not a job description", () => {
+  assert.equal(productBrand("farmer").label, "From first rains to market day");
+  assert.equal(productBrand("factory").label, "Your factory floor, in sharp focus");
+  assert.equal(productBrand("logistics").label, "Keep every delivery on course");
+  assert.equal(productBrand("pasofi").label, "An Onesa Mobile product");
+  assert.equal(productBrand("drone").label, "Intelligent delivery. Beyond roads.");
+  assert.equal(productBrand("security").label, "See what matters. Act with confidence.");
+  for (const product of brandedProducts()) assert.doesNotMatch(productBrand(product).label, /operations|Control plane|Zimbabwe/i, product);
+});

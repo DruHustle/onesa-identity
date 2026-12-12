@@ -49,7 +49,7 @@ const brandVariables = brand => Object.entries({
   line: brand.line, field: brand.field, soft: brand.soft, tint: brand.tint, accent: brand.accent,
   "accent-hover": brand.accentHover, "on-accent": brand.onAccent, link: brand.link, focus: brand.focus,
   "header-bg": brand.headerBg, "header-ink": brand.headerInk, "header-line": brand.headerLine, top: brand.top, radius: brand.radius,
-  "word-ink": brand.wordInk ?? brand.headerInk,
+  "word-ink": brand.wordInk ?? brand.headerInk, "mark-bg": brand.markBg ?? brand.accent,
 }).map(([name, value]) => "--" + name + ": " + value + ";").join(" ");
 const onesaIcon = "https://onesa.eu/brand/icons/v1/onesa-company-180.png";
 const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.5a5.5 5.5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg>';
@@ -59,6 +59,9 @@ const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const icon = paths => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
 const productMarks = {
   wifi: wifiMark,
+  // Onesa Mobile's mark (onesa-mobile-frontend/mobile/assets/brand-mark.svg): three bars rising left to right,
+  // tilted twelve degrees. It fills its tile, which wears the app icon's deep green.
+  bars: '<svg viewBox="0 0 64 64" fill="currentColor" aria-hidden="true"><g transform="translate(20.188 17) skewX(-12)"><rect y="17" width="8" height="13" rx="3"/><rect x="11" y="7" width="8" height="23" rx="3"/><rect x="22" width="8" height="30" rx="3"/></g></svg>',
   leaf: icon('<path d="M20 4C10 3 4 7 4 13a7 7 0 0 0 7 7c6 0 9-6 9-16Z"/><path d="m5 19 10-10M10 14v-4m0 4h4"/>'),
   factory: icon('<path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/>'),
   truck: icon('<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>'),
@@ -73,7 +76,7 @@ const accountIcons = {
 const tileIcon = name => '<span class="icon-tile" aria-hidden="true">' + icon(accountIcons[name]) + "</span>";
 const brandMark = brand => brand.mark === "onesa"
   ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
-  : '<span class="brand-mark" aria-hidden="true">' + (productMarks[brand.mark] ?? esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
+  : '<span class="brand-mark' + (brand.mark === "bars" ? " brand-mark-full" : "") + '" aria-hidden="true">' + (productMarks[brand.mark] ?? esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
 // The Onesa lockup (owner standard): mark, "onesa", then the product's name small on
 // the same baseline; Company Portal pages show "onesa" with a boxed "UG". One
 // accessible name for the whole link, so screen readers don't read the parts.
@@ -241,12 +244,13 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .brand-band { margin: -24px calc(-1 * clamp(16px, 5vw, 64px)) 28px; padding: 14px clamp(16px, 5vw, 64px); background: var(--header-bg); border-bottom: 1px solid var(--header-line); }
       .brand-band header { margin-bottom: 0; padding: 0; border: 0; }
       .brand-band nav a { color: var(--header-ink); opacity: .9; }
-      .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 800; }
+      .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--mark-bg); color: var(--on-accent); font-weight: 800; }
       .brand-mark svg { width: 22px; height: 22px; }
       header > a.lockup { gap: .3em; min-width: 0; font-size: clamp(1.375rem, 7vw, 1.625rem); font-weight: 800; line-height: 1; letter-spacing: -.03em; white-space: nowrap; }
       .lockup img { width: 1.1em; height: 1.1em; flex: none; }
       .lockup .brand-mark { flex: none; width: 1.75em; height: 1.75em; border-radius: .45em; font-size: .63em; letter-spacing: 0; }
       .lockup .brand-mark svg { width: 1.25em; height: 1.25em; }
+      .lockup .brand-mark-full svg { width: 100%; height: 100%; }
       .lockup-text { min-width: 0; }
       .lockup-product { margin-left: .65em; font-size: min(.43em, 3.6vw); font-weight: 400; letter-spacing: .01em; color: var(--word-ink); }
       /* The boxed UG of the main Onesa logo, as the Company Portal draws it (onesa-portal-base.css): a box 2.22 by 1.8
