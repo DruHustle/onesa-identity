@@ -1,5 +1,6 @@
 import * as oidc from "openid-client";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { readFileSync } from "node:fs";
 import qrcode from "qrcode-generator";
 import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -52,6 +53,11 @@ const brandVariables = brand => Object.entries({
   "word-ink": brand.wordInk ?? brand.headerInk, "mark-bg": brand.markBg ?? brand.accent,
 }).map(([name, value]) => "--" + name + ": " + value + ";").join(" ");
 const onesaIcon = "https://onesa.eu/brand/icons/v1/onesa-company-180.png";
+// The company lockup, onesa with the boxed UG, as an image for the hosted
+// Auth0 sign-in page, whose theme takes only an HTTPS logo address. The path
+// is versioned: change the file under a new path so caches never mix them.
+export const companyLockupPath = "/brand/v1/onesa-ug.svg";
+const companyLockup = readFileSync(new URL("./brand/onesa-ug.svg", import.meta.url));
 const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.5a5.5 5.5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg>';
 // Product icons, drawn as in each product: Farmer's leaf and Factory's factory are
 // copied from farmer.onesa.eu and factory.onesa.eu; the Logistics truck is Lucide's
@@ -817,6 +823,8 @@ export function createApp(store, env, client = authClient(env)) {
     if (url.origin !== env.origin) return page("Wrong address", "<p>This address isn't part of your Onesa account.</p>" + nextStep(env.origin + "/account", "Open your Onesa account"), 400);
     if (p === "/health" && method === "GET")
       return Response.json({ status: "ok" });
+    if (p === companyLockupPath && method === "GET")
+      return new Response(companyLockup, { headers: { "content-type": "image/svg+xml; charset=utf-8" } });
     if (!store.currentFile())
       return new Response(null, { status: 503 });
     if (p === "/readyz" && method === "GET") {
@@ -2082,6 +2090,9 @@ export function createApp(store, env, client = authClient(env)) {
     response.headers.set("cache-control", "no-store, no-transform");
     response.headers.set("strict-transport-security", "max-age=63072000; includeSubDomains");
     const requestUrl = new URL(req.url);
+    // The lockup image never changes under its path, so browsers may keep it.
+    if (requestUrl.pathname === companyLockupPath && response.status === 200)
+      response.headers.set("cache-control", "public, max-age=86400, no-transform");
     const staffVerification = requestUrl.pathname === pasoFiFactorPath;
     const accountVerification = requestUrl.pathname === "/account/authenticator";
     if (!response.headers.has("referrer-policy")) {

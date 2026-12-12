@@ -99,3 +99,25 @@ test("hosted sign-in taglines use each product's own line, not a job description
   assert.equal(productBrand("security").label, "See what matters. Act with confidence.");
   for (const product of brandedProducts()) assert.doesNotMatch(productBrand(product).label, /operations|Control plane|Zimbabwe/i, product);
 });
+
+test("the company lockup image for the hosted sign-in is served from a versioned, cacheable path", async () => {
+  const { companyLockupPath } = await import("../src/web.js");
+  assert.equal(companyLockupPath, "/brand/v1/onesa-ug.svg");
+  const response = await app(new Request(env.origin + companyLockupPath));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/svg+xml; charset=utf-8");
+  assert.equal(response.headers.get("cache-control"), "public, max-age=86400, no-transform");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  const svg = await response.text();
+  assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg"[^>]*role="img" aria-label="Onesa UG">/);
+  assert.match(svg, />onesa<\/text>/);
+  assert.match(svg, />UG<\/text>/);
+  // An image only: no script, link, style sheet or outside reference.
+  assert.doesNotMatch(svg, /<script|<foreignObject|<a |href=|url\(|@import|on[a-z]+=/i);
+  // The wordmark uses the company ink, which reads on the page background.
+  assert.match(svg, /fill="#102B29"/);
+  assert.ok(contrast("#102B29", "#F5F8F7") >= 4.5);
+  // Other pages keep no-store, and a POST is not served.
+  assert.equal((await app(new Request(env.origin + "/delete-account"))).headers.get("cache-control"), "no-store, no-transform");
+  assert.notEqual((await app(new Request(env.origin + companyLockupPath, { method: "POST" }))).status, 200);
+});
