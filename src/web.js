@@ -78,7 +78,7 @@ const brandMark = brand => brand.mark === "onesa"
   ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
   : '<span class="brand-mark' + (brand.mark === "bars" ? " brand-mark-full" : "") + '" aria-hidden="true">' + (productMarks[brand.mark] ?? esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
 // The Onesa lockup (owner standard): mark, "onesa", then the product's name small on
-// the same baseline; Company Portal pages show "onesa" with a boxed "UG". One
+// the same baseline; pages with no product and Company Portal pages show "onesa" with a boxed "UG". One
 // accessible name for the whole link, so screen readers don't read the parts.
 const lockupName = brand => brand.lockup === "ug" ? "Onesa UG"
   : brand.product ? (brand.name.startsWith("Onesa ") ? brand.name : "Onesa " + brand.name) : "Onesa Account";
@@ -574,9 +574,9 @@ function deletionEmail(origin, kind, email, reference, requestedAt) {
     subject: (kind === "requested" ? "We’re deleting your Onesa account" : "Your Onesa account is deleted") + " (" + reference + ")",
     text: lines.join("\n\n") + "\n\nOnesa UG\n",
     html: '<div style="font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#10302a;max-width:560px">' +
-      // The Onesa Account lockup, as text: emails carry no images.
+      // The company lockup, onesa with the main logo's boxed UG, as text: emails carry no images.
       '<p style="margin:0 0 24px;font-size:26px;font-weight:800;line-height:1.1;letter-spacing:-0.03em;color:#102B29;white-space:nowrap">' +
-      'onesa<span style="margin-left:7px;font-size:11px;font-weight:400;letter-spacing:0.01em;color:#0B725E">account</span></p>' +
+      'onesa<span style="display:inline-block;box-sizing:border-box;width:14px;height:11px;overflow:hidden;margin-left:2px;border:1px solid #102B29;font-size:6px;font-weight:800;letter-spacing:0.02em;line-height:9px;text-align:center;vertical-align:baseline">UG</span></p>' +
       lines.map(line => "<p>" + esc(line).replace(esc(keep), '<a href="' + esc(keep) + '">' + esc(keep) + "</a>") + "</p>").join("") +
       '<p style="color:#5b6f69">Onesa UG</p></div>',
   };

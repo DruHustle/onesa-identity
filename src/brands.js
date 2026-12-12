@@ -8,12 +8,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // Headers and emails show the Onesa lockup (owner standard, 2026-12-11): the mark,
 // "onesa", then `word`, the product's customer-facing name in lowercase, small and
 // in `wordInk`, a soft tint of the product accent that keeps 4.5:1 on the header.
-// Company Portal pages (the intranet look) show "onesa" with a boxed "UG" instead.
+// Pages with no product and Company Portal pages (the intranet look) show the company
+// lockup instead: "onesa" with the main logo's boxed "UG" and no mark (owner, 2026-12-12).
 // `mark` is the product's own icon where it has one (src/web.js holds the SVGs:
 // Farmer's leaf and Factory's factory from their live sites, the Logistics truck
 // the owner asked for on 2026-12-11); "initial" shows the name's first letter.
 const onesa = {
-  name: "Onesa", label: "", word: "account", wordInk: "#0B725E",
+  name: "Onesa", label: "", lockup: "ug",
   font: "Arial, Helvetica, sans-serif",
   bg: "#F5F8F7", surface: "#FFFFFF", ink: "#172B4D", heading: "#102B29", muted: "#526B69",
   line: "#D9E6E1", field: "#9AAEAA", soft: "#FBFDFC", tint: "#F0F8F5",
