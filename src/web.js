@@ -547,13 +547,12 @@ const deletionContact = (brand = currentBrand()) =>
 // follows. Pruning is applyRetention in store.js.
 const retainedRecords = () =>
   "<li>Records a law requires us to keep, and only those. Under German commercial and tax law, for example, " +
-  "invoices and other accounting records stay for 8 years and business letters for 6 years (§ 257 HGB, § 147 AO). " +
+  "books and annual accounts stay for 10 years, invoices and receipts for 8 years, and business letters for 6 years (§ 257 HGB, § 147 AO). " +
   "We use them for nothing else.</li>" +
   "<li>A record that you asked us to delete your account: the reference and dates, without your email address. " +
-  "It shows we did what you asked, and goes at the end of the third year after we finish.</li>" +
+  "It shows we did what you asked, and goes 12 months after we finish.</li>" +
   "<li>Security records of changes to your account, such as access requests, approvals and authenticator changes. They name you by an internal number; " +
-  "a record of an invitation or an email change also holds the address involved. They go at the end of the third year after each change, " +
-  "the limitation period for legal claims (§§ 195, 199 BGB).</li>";
+  "a record of an invitation or an email change also holds the address involved. They go 12 months after each change.</li>";
 function deletionEmail(origin, kind, email, reference, requestedAt) {
   const keep = origin + "/delete-account#what-we-keep";
   const lines = kind === "requested" ? [
@@ -1923,7 +1922,7 @@ export function createApp(store, env, client = authClient(env)) {
             ? post("/admin/change", session.csrf, hidden("kind", "deletion-finish") + hidden("id", request.id) +
                 "<p>Every step is done. Finishing removes the email address, sign-in links and authenticator Onesa Identity holds" +
                 (mailer ? ", after emailing the person that their account is deleted" : "") +
-                ". The security log stays until the end of the third year after each entry.</p>" +
+                ". The security log stays for 12 months after each entry.</p>" +
                 '<button class="primary">Finish deletion</button>')
             : '<p class="muted">Mark each step done once that app (or Auth0) has deleted the person’s data, then finish the deletion.</p>') +
           "</div></details></li>";
