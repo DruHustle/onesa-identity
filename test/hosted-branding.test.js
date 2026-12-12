@@ -80,6 +80,14 @@ test("application names read well in the titles, and a rename is applied once an
     assert.ok(/^(Onesa( [A-Z][A-Za-z]*| &)*|PasoFi)$/.test(name), name);
   }
   assert.equal(appNames.names.toAfd2aD67FIqdC87SkrXzt8zVkYRELH, "Onesa Mobile");
+  // Every title reads as a sentence once the name is in it.
+  for (const name of Object.values(appNames.names)) {
+    for (const title of [copy.en.login.title, copy.en.signup.title, copy.de.login.title, copy.de.signup.title]) {
+      const shown = title.replace("${clientName}", name);
+      assert.doesNotMatch(shown, /\b(\w+) \1\b/i, shown);
+      assert.doesNotMatch(shown, /Account account|Konto Konto/i, shown);
+    }
+  }
   const t = tenant({ ...theme, themeId: "test" }, { ...appNames.names, toAfd2aD67FIqdC87SkrXzt8zVkYRELH: "PasoFi & Onesa Mobile" });
   const saved = [];
   await syncBranding(t.request, true, (name, value) => saved.push([name, value]));

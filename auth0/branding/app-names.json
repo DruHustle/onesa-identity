@@ -1,7 +1,7 @@
 {
   "_comment": "Auth0 application names. The hosted sign-in shows them as \"Sign in to <name>\" and \"Create your <name> account\", and emails use them in the subject. Shared clients get a name that fits every product using them.",
   "names": {
-    "rJDO4bCpQpsJpcIhjMrniqobc5ELEup3": "Onesa Account",
+    "rJDO4bCpQpsJpcIhjMrniqobc5ELEup3": "Onesa",
     "TD2esCUCjqrcbphJs7Lyo8VWyDuJiiS0": "Onesa Intranet",
     "WILyfrGA51OPDPGP37T9QGdeYAl1Suoo": "Onesa Logistics",
     "WmUeICqs0YlfsTABu6KGlsFsO99E8V27": "Onesa Farmer",
