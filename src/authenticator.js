@@ -200,7 +200,7 @@ export function accountAuthenticator(store, key) {
         enrolled: flow.enrolled, continuation: flow.continuation,
         setupKey: !flow.enrolled && flow.enrollment ? base32(open(flow.enrollment, flow.id)) : null };
     },
-    verifyPasoFi(browser, code, now) {
+    verifyPasoFi(browser, code, now, trustBrowser = false) {
       return store.atomic(() => {
         const flow = store.one(`SELECT f.id,f.state,f.product,f.continuation,f.enrollment,f.attempts,p.ciphertext,p.last_counter,l.failures
           FROM pasofi_authenticator_flows f LEFT JOIN account_authenticators p ON p.id=f.id
@@ -227,8 +227,9 @@ export function accountAuthenticator(store, key) {
           store.audit(flow.id, "authenticator-enrolled", flow.id, { product: flow.product ?? "pasofi" });
         }
         store.run("DELETE FROM account_authenticator_limits WHERE id=?", flow.id);
-        store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,receipt_hash=?,enrollment=NULL WHERE browser_hash=?",
-          now, receipt ? digest(receipt) : null, digest(browser));
+        store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,receipt_hash=?,enrollment=NULL,trust_browser=? WHERE browser_hash=?",
+          now, receipt ? digest(receipt) : null,
+          trustBrowser && flow.product === "portal" && flow.ciphertext && approved !== "backup" ? 1 : 0, digest(browser));
         return {status:"verified",state:flow.state,receipt};
       });
     },
@@ -242,6 +243,10 @@ export function accountAuthenticator(store, key) {
         ON CONFLICT(session_hash) DO UPDATE SET id=excluded.id, verified_at=excluded.verified_at`,
       sessionHash(session), id, verifiedAt);
     },
+    forgetStaffFactor(id, session) {
+      if (validAuthSession(session))
+        store.run("DELETE FROM staff_factor_sessions WHERE id=? AND session_hash=?", id, sessionHash(session));
+    },
     staffFactor(id, session, now) {
       if (!validAuthSession(session)) return undefined;
       return store.one(`SELECT verified_at FROM staff_factor_sessions
@@ -252,7 +257,7 @@ export function accountAuthenticator(store, key) {
       const receiptHash = receipt ? digest(receipt) : null;
       return store.one(`DELETE FROM pasofi_authenticator_flows WHERE id=? AND client=? AND audience=?
         AND state=? AND ((continuation='state' AND ? IS NULL) OR (continuation='receipt' AND receipt_hash=?))
-        AND purpose IS ? AND nonce IS ? AND verified_at>? AND expires>? RETURNING verified_at`,
+        AND purpose IS ? AND nonce IS ? AND verified_at>? AND expires>? RETURNING verified_at,trust_browser`,
       id, client, audience, state, receiptHash, receiptHash, context.purpose ?? null, context.nonce ?? null, now-validity, now);
     },
   };

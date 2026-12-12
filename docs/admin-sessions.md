@@ -2,8 +2,8 @@
 
 Administrators and staff (every role for which Identity's decision says
 `require_mfa`) enter an Onesa authenticator code when they sign in. Identity
-remembers that code against the Auth0 browser session it was entered in. It
-stores only a hash of the session ID, and keeps the code for eight hours. A
+can remember the verification time for the Auth0 browser session. It
+stores only a hash of the session ID, and keeps the timestamp for up to eight hours. A
 product in the factor-session set uses that remembered code twice:
 
 - A later sign-in in the same session reuses the code, so no new code is
@@ -17,6 +17,16 @@ Internal staff tools are always in the set: Portal, Internal and Engineering
 Documents, and Security. Any other product joins once it is ready, as
 described below. Until then nothing changes for it: Auth0 refuses its admin
 refreshes, so administrators sign in again after five minutes.
+
+## Portal browser preference
+
+On the Portal code screen, select **Trust this browser for up to 8 hours** on
+a private device to reuse verification within that Auth0 session. Leaving it
+unchecked clears remembered staff verification for that session when the
+challenge completes. Enrollment and recovery codes cannot grant trust.
+Platform administrator sign-ins and sensitive operations still need fresh
+verification. A five-minute Portal access token can expire independently.
+Sign in again using the existing Onesa session to obtain another one.
 
 ## When the remembered code stops counting
 
