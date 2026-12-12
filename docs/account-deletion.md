@@ -54,6 +54,7 @@ The GDPR sets no fixed periods. It allows keeping only what a law requires (Art.
   - `applyRetention` runs when Identity starts and every 6 hours.
   - It deletes the oldest entries and records the last one removed in `audit_checkpoint`, and the hash chain continues from there. A trigger lets entries go only once the checkpoint covers them and they're older than its cutoff. The checkpoint only moves forward and can't be deleted.
   - Each run that removes something records `apply-retention` in the audit log.
+  - Some current state lives only in the log: shared registrations, product administrator requests and PasoFi staff access. Before removing anything, each run records again the latest such entry that would go (actor `retention`), so only superseded history is removed and nobody loses access or a pending request. Accounts being deleted, or already deleted, carry nothing forward.
 - **Queued emails** are removed once sent, once given up, or after 7 days.
 
 ## Confirmation emails

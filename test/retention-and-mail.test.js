@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openStore, retentionCutoff } from "../src/store.js";
+import { openStore, retentionCutoff, registrations, productAdministratorRequests } from "../src/store.js";
 import { createApp } from "../src/web.js";
 import { configuration } from "../src/server.js";
 
@@ -173,7 +173,7 @@ test("retention removes old history behind a checkpoint, and nothing newer", asy
   const latest = store.one("SELECT max(seq) AS seq FROM audit").seq;
 
   // Today nothing is old enough: only the week-old email goes.
-  assert.deepEqual(store.applyRetention(), { auditEntries: 0, deletionRecords: 0, mails: 1 });
+  assert.deepEqual(store.applyRetention(), { auditEntries: 0, deletionRecords: 0, mails: 1, carried: 0 });
   assert.equal(store.one("SELECT count(*) AS n FROM account_deletion_requests").n, 1);
   assert.throws(() => store.run("DELETE FROM audit WHERE seq=1"), /append-only/);
 
@@ -192,7 +192,7 @@ test("retention removes old history behind a checkpoint, and nothing newer", asy
   // entries still can't be removed or the checkpoint moved back.
   const record = store.one("SELECT seq,action,prev_hash,detail FROM audit");
   assert.deepEqual([record.seq, record.action, record.prev_hash], [latest + 2, "apply-retention", checkpoint.entry_hash]);
-  assert.deepEqual(JSON.parse(record.detail), { before: retentionCutoff(later), auditEntries: latest + 1, deletionRecords: 1, mails: 0 });
+  assert.deepEqual(JSON.parse(record.detail), { before: retentionCutoff(later), auditEntries: latest + 1, deletionRecords: 1, mails: 0, carried: 0 });
   store.db.close();
   store = openStore(path);
   t.after(() => store.db.close());
@@ -203,6 +203,47 @@ test("retention removes old history behind a checkpoint, and nothing newer", asy
   assert.throws(() => store.run("UPDATE audit_checkpoint SET seq=seq-1"), /only moves forward/);
   assert.throws(() => store.run("DELETE FROM audit_checkpoint"), /is kept/);
   assert.throws(() => store.run("UPDATE audit SET detail='{}'"), /append-only/);
+});
+
+test("retention keeps each account's current registrations, staff access and requests", t => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const admin = store.register(issuer, "oidc|keeper-admin", "keeper-admin@onesa.test", "", "user");
+  store.change("bootstrap", admin.id, 1, { kind: "status", status: "active" });
+  store.change("bootstrap", admin.id, 2, { kind: "grant", product: "identity", role: "administrator", status: "active" });
+  const revision = id => store.one("SELECT revision FROM accounts WHERE id=?", id).revision;
+  // A member with an approved shared registration, approved PasoFi staff
+  // access and a pending administrator request: all state kept in the log.
+  const member = store.register(issuer, "oidc|keeper", "keeper@onesa.test", "", "user");
+  store.change("bootstrap", member.id, revision(member.id), { kind: "status", status: "active" });
+  store.change(admin.id, member.id, revision(member.id), { kind: "registration", tier: "user", status: "active" });
+  store.requestProductStaff(member.id);
+  store.change(admin.id, member.id, revision(member.id), { kind: "product-staff-review", product: "pasofi", status: "active" }, "pasofi");
+  store.audit(member.id, "product-administrator-request", member.id, { product: "factory", status: "pending" });
+  // Someone who left carries nothing forward.
+  const leaver = store.register(issuer, "oidc|leaver", "leaver@onesa.test", "", "user");
+  store.change("bootstrap", leaver.id, revision(leaver.id), { kind: "status", status: "active" });
+  store.requestDeletion(leaver.id);
+  const before = [registrations(store.db, member.id), store.staffRequest(member.id), productAdministratorRequests(store.db, member.id)];
+  assert.deepEqual([...before[0]], [["user", "active"]]);
+  assert.equal(before[1], "active");
+
+  // Four years on, all of today's history is past its retention period.
+  const later = Date.UTC(new Date().getUTCFullYear() + 4, 5, 1);
+  const realNow = Date.now;
+  Date.now = () => later;
+  t.after(() => { Date.now = realNow; });
+  const removed = store.applyRetention(later);
+  // The admin's own pending registration is current state too.
+  assert.equal(removed.carried, 4);
+  assert.ok(removed.auditEntries > 4);
+  assert.deepEqual([...registrations(store.db, member.id)], [...before[0]]);
+  assert.equal(store.staffRequest(member.id), "active");
+  assert.deepEqual([...productAdministratorRequests(store.db, member.id)], [...before[2]]);
+  assert.equal(registrations(store.db, leaver.id).size, 0);
+  assert.ok(store.verifyAuditChain().entries >= 4);
+  // The carried state is recent now, so the next run carries nothing again.
+  assert.deepEqual(store.applyRetention(later), { auditEntries: 0, deletionRecords: 0, mails: 0, carried: 0 });
 });
 
 test("mail stays off without a Resend key, and its settings are checked", () => {
