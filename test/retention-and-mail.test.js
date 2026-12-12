@@ -66,9 +66,10 @@ test("the deletion page says what is kept, for how long and why", async t => {
   const f = await fixture(t, { withMail: false });
   const html = await (await f.call("/delete-account")).text();
   assert.match(html, /<h2 id="what-we-keep">What we keep, and for how long<\/h2>/);
-  assert.match(html, /invoices and other accounting records stay for 8 years and business letters for 6 years \(§ 257 HGB, § 147 AO\)/);
-  assert.match(html, /the reference and dates, without your email address\. It shows we did what you asked, and goes at the end of the third year after we finish/);
-  assert.match(html, /They go at the end of the third year after each change, the limitation period for legal claims \(§§ 195, 199 BGB\)/);
+  assert.match(html, /books and annual accounts stay for 10 years, invoices and receipts for 8 years, and business letters for 6 years \(§ 257 HGB, § 147 AO\)/);
+  assert.match(html, /the reference and dates, without your email address\. It shows we did what you asked, and goes 12 months after we finish/);
+  assert.match(html, /They go 12 months after each change\.<\/li>/);
+  assert.doesNotMatch(html, /third year|§§ 195, 199 BGB/);
   assert.doesNotMatch(html, /as long as the law requires/);
   assert.match(html, /We finish within 30 days of your request\.</);
   const done = await f.requestDeletion();
@@ -179,7 +180,8 @@ test("retention removes old history behind a checkpoint, and nothing newer", asy
 
   // Four years on, everything from this year is past its retention period.
   const later = Date.UTC(new Date().getUTCFullYear() + 4, 5, 1);
-  assert.equal(retentionCutoff(later), Date.UTC(new Date().getUTCFullYear() + 1, 0, 1));
+  assert.equal(retentionCutoff(later), Date.UTC(new Date().getUTCFullYear() + 3, 5, 1));
+  assert.equal(retentionCutoff(Date.UTC(2027, 2, 15, 10, 30)), Date.UTC(2026, 2, 15));
   const removed = store.applyRetention(later);
   assert.equal(removed.auditEntries, latest + 1);
   assert.equal(removed.deletionRecords, 1);

@@ -42,15 +42,14 @@ Under `/admin` → account → **Reset authenticator**, an Identity administrato
 The reset signs them out everywhere. They set up a new authenticator at their next staff or administrator sign-in. The reset is recorded in the audit log as `authenticator-reset`.
 
 ## Still for the owner
-- Retention periods for the records the law requires us to keep. The public page says "for as long as the law requires" until they're set.
 - Whether to grant `delete:users` to the verification M2M client, which is a tenant change.
 
 ## What we keep, and for how long
 The GDPR sets no fixed periods. It allows keeping only what a law requires (Art. 17(3)(b)) or what is needed for legal claims (Art. 17(3)(e)), and only as long as needed (Art. 5(1)(e)). The periods below come from German law, which Onesa UG follows. `/delete-account#what-we-keep` says the same.
 
-- **Records a law requires, in the apps:** under German commercial and tax law, for example, accounting records such as invoices are kept 8 years and business letters 6 years (§ 257 HGB, § 147 AO). Each app keeps only those, and uses them for nothing else.
-- **Finished deletion requests in Identity:** the reference and dates, with no email address. They're removed at the end of the third year after the deletion was finished.
-- **The Identity audit log:** entries are removed at the end of the third year after each entry, the limitation period for legal claims (§§ 195, 199 BGB).
+- **Records a law requires, in the apps:** under German commercial and tax law, for example, books and annual accounts are kept 10 years, invoices and receipts 8 years, and business letters 6 years (§ 257 HGB, § 147 AO). Each app keeps only those, and uses them for nothing else.
+- **Finished deletion requests in Identity:** the reference and dates, with no email address. They're removed 12 months after the deletion was finished.
+- **The Identity audit log:** entries are removed 12 months after each entry.
   - `applyRetention` runs when Identity starts and every 6 hours.
   - It deletes the oldest entries and records the last one removed in `audit_checkpoint`, and the hash chain continues from there. A trigger lets entries go only once the checkpoint covers them and they're older than its cutoff. The checkpoint only moves forward and can't be deleted.
   - Each run that removes something records `apply-retention` in the audit log.
