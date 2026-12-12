@@ -722,12 +722,45 @@ export function openStore(path, { existingOnly = false } = {}) {
       audit(actor, "complete-account-deletion", id, { reference: request.reference ?? legacyReference(id) });
     });
   }
+  // Some current account state lives only in the audit log: shared
+  // registrations (registrations), product administrator requests
+  // (productAdministratorRequests) and PasoFi staff access (staffRequest). Each
+  // reads the latest entry per tier or product. Before old history goes, the
+  // latest of each that would go is recorded again, so pruning removes only
+  // superseded history and nobody loses access or a pending request. Accounts
+  // being deleted, or already deleted, carry nothing forward.
+  const currentStateEntries = [
+    ["shared-registration", "$.tier"],
+    ["product-administrator-request", "$.product"],
+    ["product-staff-request", "$.product"],
+  ];
+  function carryCurrentState(cutoff) {
+    let carried = 0;
+    for (const [action, key] of currentStateEntries) {
+      const latest = all(`SELECT e.target, e.detail FROM audit e JOIN accounts a ON a.id=e.target
+        WHERE e.action=? AND e.at<?
+          AND e.seq=(SELECT max(seq) FROM audit WHERE target=e.target AND action=e.action
+            AND json_extract(detail,'${key}') IS json_extract(e.detail,'${key}'))
+          AND NOT EXISTS (SELECT 1 FROM account_deletion_requests d WHERE d.id=a.id)
+          AND a.email NOT LIKE 'deleted-%@deleted.invalid'
+        ORDER BY e.seq`, action, cutoff);
+      for (const { target, detail } of latest) {
+        const state = JSON.parse(detail);
+        if (state.status === "deleted") continue;
+        audit("retention", action, target, state);
+        carried++;
+      }
+    }
+    return carried;
+  }
   // Removes what has passed its retention period: audit entries from before
   // the cutoff (the chain then continues from a checkpoint), finished deletion
-  // records, and mail that is a week old. Records what it removed.
+  // records, and mail that is a week old. Current account state is carried
+  // forward first (see carryCurrentState). Records what it did.
   function applyRetention(now = Date.now()) {
     const cutoff = retentionCutoff(now);
     return atomic(() => {
+      const carried = carryCurrentState(cutoff);
       const boundary = one(`SELECT seq,entry_hash FROM audit
         WHERE seq < COALESCE((SELECT min(seq) FROM audit WHERE at>=?), 9007199254740991)
         ORDER BY seq DESC LIMIT 1`, cutoff);
@@ -744,9 +777,9 @@ export function openStore(path, { existingOnly = false } = {}) {
         run("DELETE FROM account_deletion_requests WHERE id=?", id);
       }
       const mails = run("DELETE FROM mail_outbox WHERE created_at<?", now - mailKeepFor).changes;
-      if (auditEntries || finished.length || mails)
-        audit("retention", "apply-retention", null, { before: cutoff, auditEntries, deletionRecords: finished.length, mails });
-      return { auditEntries, deletionRecords: finished.length, mails };
+      if (auditEntries || finished.length || mails || carried)
+        audit("retention", "apply-retention", null, { before: cutoff, auditEntries, deletionRecords: finished.length, mails, carried });
+      return { auditEntries, deletionRecords: finished.length, mails, carried };
     });
   }
   // Someone who lost their phone sets up a new authenticator at their next
