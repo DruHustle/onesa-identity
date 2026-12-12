@@ -97,6 +97,9 @@ test("a deletion request is confirmed by email through Resend, once", async t =>
   assert.match(sent[0].body.text, /Didn’t ask for this\? Reply to this email or write to info@onesa\.eu straight away/);
   assert.match(sent[0].body.text, /https:\/\/account\.onesa\.test\/delete-account#what-we-keep/);
   assert.match(sent[0].body.html, /<a href="https:\/\/account\.onesa\.test\/delete-account#what-we-keep">/);
+  // The company lockup with the main logo's boxed UG, as on Account pages with no product.
+  assert.match(sent[0].body.html, /onesa<span style="display:inline-block;box-sizing:border-box;width:14px;height:11px;[^"]*border:1px solid #102B29;font-size:6px;[^"]*">UG<\/span>/);
+  assert.doesNotMatch(sent[0].body.html, />account<\/span>/);
   assert.equal(f.store.one("SELECT count(*) AS n FROM mail_outbox").n, 0);
   const audit = f.store.one("SELECT actor,detail FROM audit WHERE action='mail-sent' AND target=?", f.member.id);
   assert.deepEqual([audit.actor, JSON.parse(audit.detail)], ["mail", { kind: "deletion-requested", receipt: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }]);

@@ -18,11 +18,14 @@ const luminance = hex => {
 };
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
-test("the Account header is the Onesa lockup: mark, onesa, then a small account", async () => {
-  const top = header(await render("/"));
-  assert.match(top, /<a href="\/account" class="lockup" aria-label="Onesa Account"><img src="[^"]+" alt="" width="32" height="32">/);
-  assert.match(top, /<span class="lockup-text" aria-hidden="true">onesa<span class="lockup-product">account<\/span><\/span><\/a>/);
-  assert.doesNotMatch(top, /brand-name|<small>/);
+test("Account pages with no product show the company lockup: onesa with the boxed UG, no mark", async () => {
+  for (const path of ["/", "/account", "/delete-account"]) {
+    const top = header(await render(path));
+    assert.match(top, /<a href="\/account" class="lockup" aria-label="Onesa UG"><span class="lockup-text" aria-hidden="true">onesa<span class="lockup-ug">UG<\/span><\/span><\/a>/, path);
+    assert.doesNotMatch(top, /<img|brand-mark|lockup-product|brand-name|<small>/, path);
+  }
+  // A product context keeps that product's lockup.
+  assert.match(header(await render("/delete-account?product=pasofi")), /aria-label="Onesa PasoFi">[\s\S]*lockup-product">pasofi</);
 });
 
 test("pages in a product's context show that product's name, and Company Portal shows onesa UG", async () => {
@@ -63,9 +66,11 @@ test("account emails carry the lockup as text, without the old tagline", () => {
     assert.match(t.body, />UG<\/span>/);
     assert.doesNotMatch(t.body, /e_label/);
   }
+  // Emails with no product (shared clients) carry the company lockup, like the Account pages.
   const look = emailLook(null);
-  assert.equal(look.word, "account");
-  assert.ok(contrast(look.wordInk, look.headerBg) >= 4.5);
+  assert.equal(look.lockup, "ug");
+  assert.equal(look.word, "");
+  assert.equal(emailLook("farmer").lockup, "product");
 });
 
 test("the boxed UG matches the main Onesa logo: 2.22 by 1.8 of 6px-minimum letters, on the baseline", async () => {
