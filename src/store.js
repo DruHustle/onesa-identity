@@ -240,6 +240,8 @@ export function openStore(path, { existingOnly = false } = {}) {
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN enrollment TEXT");
     for (const column of ["product", "purpose", "nonce"])
       if (!columns.has(column)) db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN " + column + " TEXT");
+    if (!columns.has("trust_browser"))
+      db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN trust_browser INTEGER NOT NULL DEFAULT 0");
     const deletion = new Set(all("PRAGMA table_info(account_deletion_requests)").map(row => row.name));
     for (const column of ["reference", "method"])
       if (!deletion.has(column)) db.exec("ALTER TABLE account_deletion_requests ADD COLUMN " + column + " TEXT");

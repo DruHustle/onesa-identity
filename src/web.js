@@ -890,8 +890,12 @@ export function createApp(store, env, client = authClient(env)) {
       // the rest of the same Auth0 browser session (eight hours at most). Every
       // other product still asks at each sign-in, because its own checks want
       // proof under five minutes.
-      if (!farmerFactor && factorSession(resource) && validAuthSession(session))
-        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now);
+      if (!farmerFactor && factorSession(resource) && validAuthSession(session) &&
+          (resource.product !== "portal" || (proof.trust_browser === 1 &&
+            currentProductDecision(actor, resource)?.platform_administrator !== true)))
+        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now, resource.product);
+      else if (resource.product === "portal" && validAuthSession(session))
+        authenticator.forgetStaffFactor(actor.id, session);
       return Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) });
     }
     if (p === pasoFiFactorPath && ["GET", "POST"].includes(method)) {
@@ -938,7 +942,7 @@ export function createApp(store, env, client = authClient(env)) {
         if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), flow.csrf))
           return stepExpired(403, isPasoFi);
         const submitted = input.get("code") ?? "";
-        const outcome = authenticator.verifyPasoFi(browser, submitted, now);
+        const outcome = authenticator.verifyPasoFi(browser, submitted, now, input.get("trustBrowser") === "yes");
         if (outcome.status === "expired") return stepExpired(400, isPasoFi);
         if (outcome.status === "verified") {
           const next = new URL("/continue", env.issuer);
@@ -979,6 +983,10 @@ export function createApp(store, env, client = authClient(env)) {
         authenticatorSetup(flow.email, flow.setupKey) + feedback + '<div class="authenticator-verification">' +
         post(formPath, flow.csrf,
           '<label>6-digit code<input name="code" required pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>' +
+          (product === "portal" && flow.enrolled
+            ? '<label><input type="checkbox" name="trustBrowser" value="yes"> Trust this browser for up to 8 hours</label>' +
+              '<p class="muted">Only on a private device. This applies to this Onesa session. Platform administrators and sensitive changes still require a new code.</p>'
+            : "") +
           '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>' +
         (flow.setupKey ? "" : backupEntry(formPath, flow.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
     }
@@ -1043,7 +1051,7 @@ export function createApp(store, env, client = authClient(env)) {
       // internal staff tool or a product that opted in. Platform
       // administrators returned above and always verify again.
       const factorTime = decision.require_mfa === true && decision.platform_administrator !== true &&
-        factorSession(resource, decision.product) && authenticator?.staffFactor(actor.id, session, Date.now());
+        factorSession(resource, decision.product) && authenticator?.staffFactor(actor.id, session, Date.now(), decision.product);
       return Response.json(factorTime
         ? { ...decision, factor_time: Math.floor(factorTime / 1000), factor_session: true } : decision);
     }
