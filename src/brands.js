@@ -74,7 +74,7 @@ const brands = new Map([
       font: "-apple-system, \"Segoe UI\", sans-serif" }),
     mark: "truck",
   }],
-  ["ai", { name: "Onesa AI Platform", label: "", word: "ai platform", wordInk: "#A6F3E7", ...darkSuite("#5EEAD4"), mark: "initial" }],
+  ["ai", { name: "Onesa AI", label: "", word: "ai", wordInk: "#A6F3E7", ...darkSuite("#5EEAD4"), mark: "initial" }],
   ["drone", { name: "Onesa Drone", label: "Intelligent delivery. Beyond roads.", word: "drone", wordInk: "#ADE8DB", ...darkSuite("#6AD6BE"), mark: "initial" }],
   ["robot", { name: "Onesa Robot", label: "", word: "robot", wordInk: "#A6F3E7", ...darkSuite("#5EEAD4"), mark: "initial" }],
   ["security", {
