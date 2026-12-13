@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { openStore } from "../src/store.js";
+import { accountProducts, openStore } from "../src/store.js";
 import { createApp } from "../src/web.js";
 import { brandedProducts, productBrand, withBrandScope } from "../src/brands.js";
+import appNames from "../auth0/branding/app-names.json" with { type: "json" };
+import clients from "../auth0/branding/clients.json" with { type: "json" };
 import { emailLook, emailTemplates } from "../auth0/branding/emails.js";
 
 const env = { origin: "https://account.onesa.test", issuer: "https://auth.onesa.test/", clientId: "c", policyKey: "k",
@@ -36,6 +38,18 @@ test("pages in a product's context show that product's name, and Company Portal 
   const portal = header(await render("/access?product=portal&role=administrator"));
   assert.match(portal, /aria-label="Onesa UG"><span class="lockup-text" aria-hidden="true">onesa<span class="lockup-ug">UG<\/span>/);
   assert.doesNotMatch(portal, /brand-mark|lockup-product/);
+});
+
+test("Onesa AI is consistent in account pages, access requests, hosted prompts and emails", async () => {
+  const [clientId, client] = Object.entries(clients.clients).find(([, entry]) => entry.product === "ai");
+  assert.equal(client.label, "Onesa AI");
+  assert.equal(appNames.names[clientId], "Onesa AI");
+  assert.equal(accountProducts.get("ai").name, "Onesa AI");
+  const ai = header(await render("/access?product=ai&role=administrator"));
+  assert.match(ai, /aria-label="Onesa AI"/);
+  assert.match(ai, /class="lockup-product">ai<\/span>/);
+  assert.equal(emailLook("ai").name, "Onesa AI");
+  assert.equal(emailLook("ai").word, "ai");
 });
 
 test("Onesa Factory and Onesa Logistics show their own icons: the factory and the truck", async () => {

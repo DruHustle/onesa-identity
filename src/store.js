@@ -34,7 +34,7 @@ export const accountProducts = new Map([
   ["factory", { name: "Onesa Factory", role: "user" }],
   ["logistics", { name: "Onesa Logistics", role: "user" }],
   ["farmer", { name: "Onesa Farmer", role: "user" }],
-  ["ai", { name: "Onesa AI Platform", role: "user" }],
+  ["ai", { name: "Onesa AI", role: "user" }],
   ["drone", { name: "Onesa Drone", role: "viewer" }],
   ["robot", { name: "Onesa Robot", role: "viewer" }],
   ["mobile", { name: "Onesa Mobile", role: "customer" }],
