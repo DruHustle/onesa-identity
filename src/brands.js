@@ -8,12 +8,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // Headers and emails show the Onesa lockup (owner standard, 2026-12-11): the mark,
 // "onesa", then `word`, the product's customer-facing name in lowercase, small and
 // in `wordInk`, a soft tint of the product accent that keeps 4.5:1 on the header.
-// Company Portal pages (the intranet look) show "onesa" with a boxed "UG" instead.
+// Pages with no product and Company Portal pages (the intranet look) show the company
+// lockup instead: "onesa" with the main logo's boxed "UG" and no mark (owner, 2026-12-12).
 // `mark` is the product's own icon where it has one (src/web.js holds the SVGs:
 // Farmer's leaf and Factory's factory from their live sites, the Logistics truck
 // the owner asked for on 2026-12-11); "initial" shows the name's first letter.
 const onesa = {
-  name: "Onesa", label: "", word: "account", wordInk: "#0B725E",
+  name: "Onesa", label: "", lockup: "ug",
   font: "Arial, Helvetica, sans-serif",
   bg: "#F5F8F7", surface: "#FFFFFF", ink: "#172B4D", heading: "#102B29", muted: "#526B69",
   line: "#D9E6E1", field: "#9AAEAA", soft: "#FBFDFC", tint: "#F0F8F5",
@@ -41,16 +42,17 @@ const brands = new Map([
     mark: "wifi",
   }],
   ["mobile", {
-    name: "Onesa Mobile", label: "Within reach", word: "mobile", wordInk: "#C7F5B5",
+    name: "Onesa Mobile", label: "Made to go further", word: "mobile", wordInk: "#C7F5B5",
     font: "Inter, -apple-system, \"Segoe UI\", sans-serif",
     bg: "#F4F7F5", surface: "#FFFFFF", ink: "#001A33", heading: "#001A33", muted: "#4D6075",
     line: "#DCE5E0", field: "#A6B4C2", soft: "#F8FBF9", tint: "#EEF9EA",
     accent: "#001A33", accentHover: "#0B2C4F", onAccent: "#C7F5B5", link: "#0B5A2E", focus: "#3FA45A",
     headerBg: "#001A33", headerInk: "#FFFFFF", headerLine: "#001A33", top: "#C7F5B5", radius: "8px",
-    mark: "initial",
+    // The app icon's deep green, so the tile shows against the navy header.
+    mark: "bars", markBg: "#103C35",
   }],
   ["farmer", {
-    name: "Onesa Farmer", label: "An Onesa product", word: "farmer", wordInk: "#00703C",
+    name: "Onesa Farmer", label: "From first rains to market day", word: "farmer", wordInk: "#00703C",
     font: "Inter, -apple-system, \"Segoe UI\", sans-serif",
     bg: "#F6F8F4", surface: "#FFFFFF", ink: "#14263A", heading: "#14263A", muted: "#4F6152",
     line: "#DDE6DA", field: "#A7B6A5", soft: "#FAFCF8", tint: "#EEF6EE",
@@ -59,7 +61,7 @@ const brands = new Map([
     mark: "leaf",
   }],
   ["factory", {
-    name: "Onesa Factory", label: "Industrial operations", word: "factory", wordInk: "#FFC097",
+    name: "Onesa Factory", label: "Your factory floor, in sharp focus", word: "factory", wordInk: "#FFC097",
     font: "-apple-system, \"Segoe UI\", sans-serif",
     ...darkSuite("#FF8C42", { bg: "#0A0E27", surface: "#121735", ink: "#E8ECF1", heading: "#FFFFFF",
       line: "#252B52", soft: "#161C3F", tint: "#161C3F", onAccent: "#0A0E27", headerBg: "#0A0E27", headerLine: "#252B52",
@@ -67,16 +69,16 @@ const brands = new Map([
     mark: "factory",
   }],
   ["logistics", {
-    name: "Onesa Logistics", label: "Supply chain operations", word: "logistics", wordInk: "#A6E7F0",
+    name: "Onesa Logistics", label: "Keep every delivery on course", word: "logistics", wordInk: "#A6E7F0",
     ...darkSuite("#5ED3E4", { bg: "#0D1725", onAccent: "#102332", headerBg: "#0D1725",
       font: "-apple-system, \"Segoe UI\", sans-serif" }),
     mark: "truck",
   }],
   ["ai", { name: "Onesa AI Platform", label: "", word: "ai platform", wordInk: "#A6F3E7", ...darkSuite("#5EEAD4"), mark: "initial" }],
-  ["drone", { name: "Onesa Drone", label: "Mission operations", word: "drone", wordInk: "#ADE8DB", ...darkSuite("#6AD6BE"), mark: "initial" }],
+  ["drone", { name: "Onesa Drone", label: "Intelligent delivery. Beyond roads.", word: "drone", wordInk: "#ADE8DB", ...darkSuite("#6AD6BE"), mark: "initial" }],
   ["robot", { name: "Onesa Robot", label: "", word: "robot", wordInk: "#A6F3E7", ...darkSuite("#5EEAD4"), mark: "initial" }],
   ["security", {
-    name: "Onesa Security", label: "Control plane", word: "security", wordInk: "#A6ECD9",
+    name: "Onesa Security", label: "See what matters. Act with confidence.", word: "security", wordInk: "#A6ECD9",
     ...darkSuite("#5EDDB9", { bg: "#080F1A", surface: "#0F1A2A", ink: "#E8F0F9", onAccent: "#051917", headerBg: "#080F1A",
       font: "Inter, -apple-system, \"Segoe UI\", sans-serif" }),
     mark: "initial",

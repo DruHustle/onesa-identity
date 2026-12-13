@@ -473,9 +473,11 @@ async function applyPolicy(event, api, continuing = false) {
         // Selects a product on a shared API audience. Auth0 has already
         // matched it against this client's allowed callbacks.
         redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined,
-        // Lets Identity recognise a code already entered in this browser session
-        // (internal staff tools only). A refresh carries no session here.
-        session: event.transaction?.protocol === "oidc-basic-profile" ? authSessionId(event) : undefined,
+        // Lets Identity recognise a code already entered in this browser
+        // session, for internal staff tools and products that opted in. A
+        // refresh names the session its refresh token was issued in, if any.
+        session: ["oidc-basic-profile", "oauth2-refresh-token"].includes(event.transaction?.protocol)
+          ? authSessionId(event) : undefined,
         // A refresh has no redirect URI. An application that shares its API
         // audience names its product in the token request instead; Identity
         // accepts only a registered member product and the person's own grant.
@@ -542,14 +544,27 @@ async function applyPolicy(event, api, continuing = false) {
   // product role verifies with Identity's authenticator during sign-in.
   const localProductFactor = decision.require_mfa === true &&
     event.transaction?.protocol === "oidc-basic-profile";
-  // Identity returns factor_time only for an internal staff tool, never for a
-  // platform administrator, and only for a code entered in this same session.
-  const sessionFactor = !continuing && !farmerFactor && localProductFactor &&
-    decision.platform_administrator !== true && staffTools.includes(decision.product) &&
-    authSessionId(event) !== undefined && !freshFactorRequested(event) &&
+  // Identity returns factor_time only for an internal staff tool or a product
+  // that opted in (factor_session), never for a platform administrator, and
+  // only for a code entered in this same Auth0 session.
+  const rememberedFactor = !continuing && !farmerFactor && decision.require_mfa === true &&
+    decision.platform_administrator !== true &&
+    (staffTools.includes(decision.product) || decision.factor_session === true) &&
+    authSessionId(event) !== undefined &&
+    // A step-up sign-in asks for a new code; a refresh cannot ask for one.
+    (event.transaction?.protocol === "oauth2-refresh-token" || !freshFactorRequested(event)) &&
     Number.isSafeInteger(decision.factor_time) && decision.factor_time > 0 &&
     decision.factor_time <= now && now - decision.factor_time < staffFactorSession;
-  if (sessionFactor && decision.factor_time > mfaTime) mfaTime = decision.factor_time;
+  const sessionFactor = rememberedFactor && localProductFactor;
+  // A refresh keeps the session's code for its eight hours, so administrators
+  // stay signed in; the product asks for a fresh code before sensitive changes.
+  // PasoFi renews its staff sessions by its own rules.
+  const refreshFactor = rememberedFactor && !pasoFiRenewal &&
+    event.transaction?.protocol === "oauth2-refresh-token";
+  if (event.transaction?.protocol === "oauth2-refresh-token" && decision.require_mfa === true)
+    console.log("onesa refresh: session " + (authSessionId(event) ? "named" : "absent") +
+      ", factor " + (refreshFactor ? "kept" : "missing"));
+  if ((sessionFactor || refreshFactor) && decision.factor_time > mfaTime) mfaTime = decision.factor_time;
   if (!farmerFactor && (continuing || (localProductFactor && !sessionFactor &&
       (decision.platform_administrator === true || !mfaTime || now - mfaTime >= 300)))) {
     if (!localProductFactor || !continuing && !api.redirect?.canRedirect()) return deny();
@@ -588,7 +603,7 @@ async function applyPolicy(event, api, continuing = false) {
   }
   if (!pasoFiRenewal && (decision.require_mfa === true || infrastructure) &&
       (!mfaTime || mfaTime > Math.floor(Date.now() / 1000) ||
-       Math.floor(Date.now() / 1000) - mfaTime > (sessionFactor ? staffFactorSession : 300))) return deny();
+       Math.floor(Date.now() / 1000) - mfaTime > (sessionFactor || refreshFactor ? staffFactorSession : 300))) return deny();
   const operation = transaction.protocol !== "oauth2-refresh-token" &&
     requested.includes("urn:onesa:authentication:operation-mfa");
   if (operation) {

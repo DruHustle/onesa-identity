@@ -18,11 +18,14 @@ const luminance = hex => {
 };
 const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
 
-test("the Account header is the Onesa lockup: mark, onesa, then a small account", async () => {
-  const top = header(await render("/"));
-  assert.match(top, /<a href="\/account" class="lockup" aria-label="Onesa Account"><img src="[^"]+" alt="" width="32" height="32">/);
-  assert.match(top, /<span class="lockup-text" aria-hidden="true">onesa<span class="lockup-product">account<\/span><\/span><\/a>/);
-  assert.doesNotMatch(top, /brand-name|<small>/);
+test("Account pages with no product show the company lockup: onesa with the boxed UG, no mark", async () => {
+  for (const path of ["/", "/account", "/delete-account"]) {
+    const top = header(await render(path));
+    assert.match(top, /<a href="\/account" class="lockup" aria-label="Onesa UG"><span class="lockup-text" aria-hidden="true">onesa<span class="lockup-ug">UG<\/span><\/span><\/a>/, path);
+    assert.doesNotMatch(top, /<img|brand-mark|lockup-product|brand-name|<small>/, path);
+  }
+  // A product context keeps that product's lockup.
+  assert.match(header(await render("/delete-account?product=pasofi")), /aria-label="Onesa PasoFi">[\s\S]*lockup-product">pasofi</);
 });
 
 test("pages in a product's context show that product's name, and Company Portal shows onesa UG", async () => {
@@ -63,7 +66,58 @@ test("account emails carry the lockup as text, without the old tagline", () => {
     assert.match(t.body, />UG<\/span>/);
     assert.doesNotMatch(t.body, /e_label/);
   }
+  // Emails with no product (shared clients) carry the company lockup, like the Account pages.
   const look = emailLook(null);
-  assert.equal(look.word, "account");
-  assert.ok(contrast(look.wordInk, look.headerBg) >= 4.5);
+  assert.equal(look.lockup, "ug");
+  assert.equal(look.word, "");
+  assert.equal(emailLook("farmer").lockup, "product");
+});
+
+test("the boxed UG matches the main Onesa logo: 2.22 by 1.8 of 6px-minimum letters, on the baseline", async () => {
+  const html = await render("/access?product=portal&role=administrator");
+  const rule = html.match(/\.lockup-ug \{[^}]*\}/)[0];
+  for (const part of ["width: 2.22em", "height: 1.8em", "font-size: max(.14em, .375rem)", "border: max(1px, .13em) solid currentColor", "vertical-align: baseline", "overflow: hidden"])
+    assert.ok(rule.includes(part), part);
+  const email = emailTemplates()[0].body;
+  assert.match(email, /width:14px;height:11px;[^"]*border:1px solid \{\{ e_headerInk \}\};font-size:6px;[^"]*">UG<\/span>/);
+});
+
+test("Onesa Mobile pages show Mobile's own three-bar mark on its deep-green tile", async () => {
+  const html = await render("/access?product=mobile&role=administrator");
+  assert.match(header(html), /aria-label="Onesa Mobile"><span class="brand-mark brand-mark-full" aria-hidden="true"><svg viewBox="0 0 64 64" fill="currentColor"[^>]*><g transform="translate\(20\.188 17\) skewX\(-12\)">(<rect [^>]*\/>){3}<\/g><\/svg><\/span>/);
+  assert.match(html, /--mark-bg: #103C35;/);
+  // Other products keep their tile in their accent colour.
+  assert.match(await render("/access?product=farmer&role=administrator"), /--mark-bg: #00703C;/);
+});
+
+test("hosted sign-in taglines use each product's own line, not a job description", () => {
+  assert.equal(productBrand("farmer").label, "From first rains to market day");
+  assert.equal(productBrand("factory").label, "Your factory floor, in sharp focus");
+  assert.equal(productBrand("logistics").label, "Keep every delivery on course");
+  assert.equal(productBrand("pasofi").label, "An Onesa Mobile product");
+  assert.equal(productBrand("drone").label, "Intelligent delivery. Beyond roads.");
+  assert.equal(productBrand("security").label, "See what matters. Act with confidence.");
+  for (const product of brandedProducts()) assert.doesNotMatch(productBrand(product).label, /operations|Control plane|Zimbabwe/i, product);
+});
+
+test("the company lockup image for the hosted sign-in is served from a versioned, cacheable path", async () => {
+  const { companyLockupPath } = await import("../src/web.js");
+  assert.equal(companyLockupPath, "/brand/v1/onesa-ug.svg");
+  const response = await app(new Request(env.origin + companyLockupPath));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "image/svg+xml; charset=utf-8");
+  assert.equal(response.headers.get("cache-control"), "public, max-age=86400, no-transform");
+  assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+  const svg = await response.text();
+  assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg"[^>]*role="img" aria-label="Onesa UG">/);
+  assert.match(svg, />onesa<\/text>/);
+  assert.match(svg, />UG<\/text>/);
+  // An image only: no script, link, style sheet or outside reference.
+  assert.doesNotMatch(svg, /<script|<foreignObject|<a |href=|url\(|@import|on[a-z]+=/i);
+  // The wordmark uses the company ink, which reads on the page background.
+  assert.match(svg, /fill="#102B29"/);
+  assert.ok(contrast("#102B29", "#F5F8F7") >= 4.5);
+  // Other pages keep no-store, and a POST is not served.
+  assert.equal((await app(new Request(env.origin + "/delete-account"))).headers.get("cache-control"), "no-store, no-transform");
+  assert.notEqual((await app(new Request(env.origin + companyLockupPath, { method: "POST" }))).status, 200);
 });

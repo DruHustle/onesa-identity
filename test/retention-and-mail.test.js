@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openStore, retentionCutoff } from "../src/store.js";
+import { openStore, retentionCutoff, registrations, productAdministratorRequests } from "../src/store.js";
 import { createApp } from "../src/web.js";
 import { configuration } from "../src/server.js";
 
@@ -66,9 +66,10 @@ test("the deletion page says what is kept, for how long and why", async t => {
   const f = await fixture(t, { withMail: false });
   const html = await (await f.call("/delete-account")).text();
   assert.match(html, /<h2 id="what-we-keep">What we keep, and for how long<\/h2>/);
-  assert.match(html, /invoices and other accounting records stay for 8 years and business letters for 6 years \(§ 257 HGB, § 147 AO\)/);
-  assert.match(html, /the reference and dates, without your email address\. It shows we did what you asked, and goes at the end of the third year after we finish/);
-  assert.match(html, /They go at the end of the third year after each change, the limitation period for legal claims \(§§ 195, 199 BGB\)/);
+  assert.match(html, /books and annual accounts stay for 10 years, invoices and receipts for 8 years, and business letters for 6 years \(§ 257 HGB, § 147 AO\)/);
+  assert.match(html, /the reference and dates, without your email address\. It shows we did what you asked, and goes 12 months after we finish/);
+  assert.match(html, /They go 12 months after each change\.<\/li>/);
+  assert.doesNotMatch(html, /third year|§§ 195, 199 BGB/);
   assert.doesNotMatch(html, /as long as the law requires/);
   assert.match(html, /We finish within 30 days of your request\.</);
   const done = await f.requestDeletion();
@@ -97,6 +98,9 @@ test("a deletion request is confirmed by email through Resend, once", async t =>
   assert.match(sent[0].body.text, /Didn’t ask for this\? Reply to this email or write to info@onesa\.eu straight away/);
   assert.match(sent[0].body.text, /https:\/\/account\.onesa\.test\/delete-account#what-we-keep/);
   assert.match(sent[0].body.html, /<a href="https:\/\/account\.onesa\.test\/delete-account#what-we-keep">/);
+  // The company lockup with the main logo's boxed UG, as on Account pages with no product.
+  assert.match(sent[0].body.html, /onesa<span style="display:inline-block;box-sizing:border-box;width:14px;height:11px;[^"]*border:1px solid #102B29;font-size:6px;[^"]*">UG<\/span>/);
+  assert.doesNotMatch(sent[0].body.html, />account<\/span>/);
   assert.equal(f.store.one("SELECT count(*) AS n FROM mail_outbox").n, 0);
   const audit = f.store.one("SELECT actor,detail FROM audit WHERE action='mail-sent' AND target=?", f.member.id);
   assert.deepEqual([audit.actor, JSON.parse(audit.detail)], ["mail", { kind: "deletion-requested", receipt: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }]);
@@ -173,13 +177,14 @@ test("retention removes old history behind a checkpoint, and nothing newer", asy
   const latest = store.one("SELECT max(seq) AS seq FROM audit").seq;
 
   // Today nothing is old enough: only the week-old email goes.
-  assert.deepEqual(store.applyRetention(), { auditEntries: 0, deletionRecords: 0, mails: 1 });
+  assert.deepEqual(store.applyRetention(), { auditEntries: 0, deletionRecords: 0, mails: 1, carried: 0 });
   assert.equal(store.one("SELECT count(*) AS n FROM account_deletion_requests").n, 1);
   assert.throws(() => store.run("DELETE FROM audit WHERE seq=1"), /append-only/);
 
   // Four years on, everything from this year is past its retention period.
   const later = Date.UTC(new Date().getUTCFullYear() + 4, 5, 1);
-  assert.equal(retentionCutoff(later), Date.UTC(new Date().getUTCFullYear() + 1, 0, 1));
+  assert.equal(retentionCutoff(later), Date.UTC(new Date().getUTCFullYear() + 3, 5, 1));
+  assert.equal(retentionCutoff(Date.UTC(2027, 2, 15, 10, 30)), Date.UTC(2026, 2, 15));
   const removed = store.applyRetention(later);
   assert.equal(removed.auditEntries, latest + 1);
   assert.equal(removed.deletionRecords, 1);
@@ -192,7 +197,7 @@ test("retention removes old history behind a checkpoint, and nothing newer", asy
   // entries still can't be removed or the checkpoint moved back.
   const record = store.one("SELECT seq,action,prev_hash,detail FROM audit");
   assert.deepEqual([record.seq, record.action, record.prev_hash], [latest + 2, "apply-retention", checkpoint.entry_hash]);
-  assert.deepEqual(JSON.parse(record.detail), { before: retentionCutoff(later), auditEntries: latest + 1, deletionRecords: 1, mails: 0 });
+  assert.deepEqual(JSON.parse(record.detail), { before: retentionCutoff(later), auditEntries: latest + 1, deletionRecords: 1, mails: 0, carried: 0 });
   store.db.close();
   store = openStore(path);
   t.after(() => store.db.close());
@@ -203,6 +208,47 @@ test("retention removes old history behind a checkpoint, and nothing newer", asy
   assert.throws(() => store.run("UPDATE audit_checkpoint SET seq=seq-1"), /only moves forward/);
   assert.throws(() => store.run("DELETE FROM audit_checkpoint"), /is kept/);
   assert.throws(() => store.run("UPDATE audit SET detail='{}'"), /append-only/);
+});
+
+test("retention keeps each account's current registrations, staff access and requests", t => {
+  const store = openStore(":memory:");
+  t.after(() => store.db.close());
+  const admin = store.register(issuer, "oidc|keeper-admin", "keeper-admin@onesa.test", "", "user");
+  store.change("bootstrap", admin.id, 1, { kind: "status", status: "active" });
+  store.change("bootstrap", admin.id, 2, { kind: "grant", product: "identity", role: "administrator", status: "active" });
+  const revision = id => store.one("SELECT revision FROM accounts WHERE id=?", id).revision;
+  // A member with an approved shared registration, approved PasoFi staff
+  // access and a pending administrator request: all state kept in the log.
+  const member = store.register(issuer, "oidc|keeper", "keeper@onesa.test", "", "user");
+  store.change("bootstrap", member.id, revision(member.id), { kind: "status", status: "active" });
+  store.change(admin.id, member.id, revision(member.id), { kind: "registration", tier: "user", status: "active" });
+  store.requestProductStaff(member.id);
+  store.change(admin.id, member.id, revision(member.id), { kind: "product-staff-review", product: "pasofi", status: "active" }, "pasofi");
+  store.audit(member.id, "product-administrator-request", member.id, { product: "factory", status: "pending" });
+  // Someone who left carries nothing forward.
+  const leaver = store.register(issuer, "oidc|leaver", "leaver@onesa.test", "", "user");
+  store.change("bootstrap", leaver.id, revision(leaver.id), { kind: "status", status: "active" });
+  store.requestDeletion(leaver.id);
+  const before = [registrations(store.db, member.id), store.staffRequest(member.id), productAdministratorRequests(store.db, member.id)];
+  assert.deepEqual([...before[0]], [["user", "active"]]);
+  assert.equal(before[1], "active");
+
+  // Four years on, all of today's history is past its retention period.
+  const later = Date.UTC(new Date().getUTCFullYear() + 4, 5, 1);
+  const realNow = Date.now;
+  Date.now = () => later;
+  t.after(() => { Date.now = realNow; });
+  const removed = store.applyRetention(later);
+  // The admin's own pending registration is current state too.
+  assert.equal(removed.carried, 4);
+  assert.ok(removed.auditEntries > 4);
+  assert.deepEqual([...registrations(store.db, member.id)], [...before[0]]);
+  assert.equal(store.staffRequest(member.id), "active");
+  assert.deepEqual([...productAdministratorRequests(store.db, member.id)], [...before[2]]);
+  assert.equal(registrations(store.db, leaver.id).size, 0);
+  assert.ok(store.verifyAuditChain().entries >= 4);
+  // The carried state is recent now, so the next run carries nothing again.
+  assert.deepEqual(store.applyRetention(later), { auditEntries: 0, deletionRecords: 0, mails: 0, carried: 0 });
 });
 
 test("mail stays off without a Resend key, and its settings are checked", () => {

@@ -110,7 +110,13 @@ const productionLaunchLinks = {
   "internal-documents": "https://docs.internal.onesa.eu/",
   security: "https://security.onesa.eu/",
   farmer: "https://farmer.onesa.eu/",
-  factory: "https://factory.onesa.eu/",
+  // Factory starts Onesa sign-in by itself for #/login?signin=onesa (smart-factory#59),
+  // so people just signed in to Onesa don't click a second time. Administrators
+  // land on Users & access. Older Factory releases ignore the marker.
+  factory: {
+    user: "https://factory.onesa.eu/#/login?signin=onesa",
+    admin: "https://factory.onesa.eu/#/login?signin=onesa&returnTo=%23%2Fusers",
+  },
   logistics: "https://logistics.onesa.eu/",
   ai: "https://platform.onesa.eu/",
   drone: "https://drone.onesa.eu/",

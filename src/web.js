@@ -1,5 +1,6 @@
 import * as oidc from "openid-client";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { readFileSync } from "node:fs";
 import qrcode from "qrcode-generator";
 import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
@@ -49,9 +50,14 @@ const brandVariables = brand => Object.entries({
   line: brand.line, field: brand.field, soft: brand.soft, tint: brand.tint, accent: brand.accent,
   "accent-hover": brand.accentHover, "on-accent": brand.onAccent, link: brand.link, focus: brand.focus,
   "header-bg": brand.headerBg, "header-ink": brand.headerInk, "header-line": brand.headerLine, top: brand.top, radius: brand.radius,
-  "word-ink": brand.wordInk ?? brand.headerInk,
+  "word-ink": brand.wordInk ?? brand.headerInk, "mark-bg": brand.markBg ?? brand.accent,
 }).map(([name, value]) => "--" + name + ": " + value + ";").join(" ");
 const onesaIcon = "https://onesa.eu/brand/icons/v1/onesa-company-180.png";
+// The company lockup, onesa with the boxed UG, as an image for the hosted
+// Auth0 sign-in page, whose theme takes only an HTTPS logo address. The path
+// is versioned: change the file under a new path so caches never mix them.
+export const companyLockupPath = "/brand/v1/onesa-ug.svg";
+const companyLockup = readFileSync(new URL("./brand/onesa-ug.svg", import.meta.url));
 const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.5a16 16 0 0 1 20 0M5.5 12.5a11 11 0 0 1 13 0M9 16.5a5.5 5.5 0 0 1 6 0"/><circle cx="12" cy="20" r="1"/></svg>';
 // Product icons, drawn as in each product: Farmer's leaf and Factory's factory are
 // copied from farmer.onesa.eu and factory.onesa.eu; the Logistics truck is Lucide's
@@ -59,6 +65,9 @@ const wifiMark = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const icon = paths => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + "</svg>";
 const productMarks = {
   wifi: wifiMark,
+  // Onesa Mobile's mark (onesa-mobile-frontend/mobile/assets/brand-mark.svg): three bars rising left to right,
+  // tilted twelve degrees. It fills its tile, which wears the app icon's deep green.
+  bars: '<svg viewBox="0 0 64 64" fill="currentColor" aria-hidden="true"><g transform="translate(20.188 17) skewX(-12)"><rect y="17" width="8" height="13" rx="3"/><rect x="11" y="7" width="8" height="23" rx="3"/><rect x="22" width="8" height="30" rx="3"/></g></svg>',
   leaf: icon('<path d="M20 4C10 3 4 7 4 13a7 7 0 0 0 7 7c6 0 9-6 9-16Z"/><path d="m5 19 10-10M10 14v-4m0 4h4"/>'),
   factory: icon('<path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/>'),
   truck: icon('<path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/>'),
@@ -73,9 +82,9 @@ const accountIcons = {
 const tileIcon = name => '<span class="icon-tile" aria-hidden="true">' + icon(accountIcons[name]) + "</span>";
 const brandMark = brand => brand.mark === "onesa"
   ? '<img src="' + onesaIcon + '" alt="" width="32" height="32">'
-  : '<span class="brand-mark" aria-hidden="true">' + (productMarks[brand.mark] ?? esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
+  : '<span class="brand-mark' + (brand.mark === "bars" ? " brand-mark-full" : "") + '" aria-hidden="true">' + (productMarks[brand.mark] ?? esc(brand.name.replace(/^(Onesa|Smart) /, "").charAt(0))) + "</span>";
 // The Onesa lockup (owner standard): mark, "onesa", then the product's name small on
-// the same baseline; Company Portal pages show "onesa" with a boxed "UG". One
+// the same baseline; pages with no product and Company Portal pages show "onesa" with a boxed "UG". One
 // accessible name for the whole link, so screen readers don't read the parts.
 const lockupName = brand => brand.lockup === "ug" ? "Onesa UG"
   : brand.product ? (brand.name.startsWith("Onesa ") ? brand.name : "Onesa " + brand.name) : "Onesa Account";
@@ -241,16 +250,19 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .brand-band { margin: -24px calc(-1 * clamp(16px, 5vw, 64px)) 28px; padding: 14px clamp(16px, 5vw, 64px); background: var(--header-bg); border-bottom: 1px solid var(--header-line); }
       .brand-band header { margin-bottom: 0; padding: 0; border: 0; }
       .brand-band nav a { color: var(--header-ink); opacity: .9; }
-      .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 800; }
+      .brand-mark { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--mark-bg); color: var(--on-accent); font-weight: 800; }
       .brand-mark svg { width: 22px; height: 22px; }
       header > a.lockup { gap: .3em; min-width: 0; font-size: clamp(1.375rem, 7vw, 1.625rem); font-weight: 800; line-height: 1; letter-spacing: -.03em; white-space: nowrap; }
       .lockup img { width: 1.1em; height: 1.1em; flex: none; }
       .lockup .brand-mark { flex: none; width: 1.75em; height: 1.75em; border-radius: .45em; font-size: .63em; letter-spacing: 0; }
       .lockup .brand-mark svg { width: 1.25em; height: 1.25em; }
+      .lockup .brand-mark-full svg { width: 100%; height: 100%; }
       .lockup-text { min-width: 0; }
       .lockup-product { margin-left: .65em; font-size: min(.43em, 3.6vw); font-weight: 400; letter-spacing: .01em; color: var(--word-ink); }
-      /* A square box whose bottom edge sits on the baseline (overflow:hidden puts an inline-block's baseline at its bottom). */
-      .lockup-ug { display: inline-block; box-sizing: border-box; width: 2em; height: 2em; overflow: hidden; margin-left: .5em; border: 1.5px solid currentColor; font-size: .34em; font-weight: 800; letter-spacing: 0; line-height: calc(2em - 3px); text-align: center; vertical-align: baseline; }
+      /* The boxed UG of the main Onesa logo, as the Company Portal draws it (onesa-portal-base.css): a box 2.22 by 1.8
+         of the UG letters, which are .14 of "onesa" but never under 6px, and its bottom edge on the baseline
+         (overflow:hidden puts an inline-block's baseline at its bottom). */
+      .lockup-ug { display: inline-block; box-sizing: border-box; width: 2.22em; height: 1.8em; overflow: hidden; margin-left: .3em; border: max(1px, .13em) solid currentColor; font-size: max(.14em, .375rem); font-weight: 800; letter-spacing: .02em; line-height: calc(1.8em - 2 * max(1px, .13em)); text-align: center; vertical-align: baseline; }
       .brand-via { margin: 1.5rem 0 0; font-size: .8125rem; color: var(--muted); }
 </style></head><body>
     ${brand.product ? '<div class="brand-band">' : ""}<header>${lockup(brand)}
@@ -267,9 +279,11 @@ const deletionPath = "/account/delete";
 const backupCodesPath = "/account/backup-codes";
 const replaceAuthenticatorPath = "/account/authenticator/replace";
 const nextStep = (href, label) => '<p class="next"><a class="primary" href="' + esc(href) + '">' + esc(label) + "</a></p>";
-const stepExpired = (status = 400) => page("Sign-in took too long",
-  "<p>For your security, this step only lasts a few minutes. Go back to the app or website you were signing in to and start again.</p>" +
-  '<p class="muted"><a href="/account">Open your Onesa account</a></p>', status);
+const stepExpired = (status = 400, pasoFiStaff = false) => page("Sign-in took too long", pasoFiStaff
+  ? "<p>This verification has expired. Return to PasoFi Staff and sign in again for a new code check.</p>" +
+    nextStep("https://pasofi.mobile.onesa.eu/admin", "Back to PasoFi Staff")
+  : "<p>For your security, this step only lasts a few minutes. Go back to the app or website you were signing in to and start again.</p>" +
+    '<p class="muted"><a href="/account">Open your Onesa account</a></p>', status);
 const failureReference = () => randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase();
 const logSignInFailure = (reference, stage, errorClass = "Error") => {
   const safeClass = typeof errorClass === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(errorClass) ? errorClass : "Error";
@@ -541,13 +555,12 @@ const deletionContact = (brand = currentBrand()) =>
 // follows. Pruning is applyRetention in store.js.
 const retainedRecords = () =>
   "<li>Records a law requires us to keep, and only those. Under German commercial and tax law, for example, " +
-  "invoices and other accounting records stay for 8 years and business letters for 6 years (§ 257 HGB, § 147 AO). " +
+  "books and annual accounts stay for 10 years, invoices and receipts for 8 years, and business letters for 6 years (§ 257 HGB, § 147 AO). " +
   "We use them for nothing else.</li>" +
   "<li>A record that you asked us to delete your account: the reference and dates, without your email address. " +
-  "It shows we did what you asked, and goes at the end of the third year after we finish.</li>" +
+  "It shows we did what you asked, and goes 12 months after we finish.</li>" +
   "<li>Security records of changes to your account, such as access requests, approvals and authenticator changes. They name you by an internal number; " +
-  "a record of an invitation or an email change also holds the address involved. They go at the end of the third year after each change, " +
-  "the limitation period for legal claims (§§ 195, 199 BGB).</li>";
+  "a record of an invitation or an email change also holds the address involved. They go 12 months after each change.</li>";
 function deletionEmail(origin, kind, email, reference, requestedAt) {
   const keep = origin + "/delete-account#what-we-keep";
   const lines = kind === "requested" ? [
@@ -568,9 +581,9 @@ function deletionEmail(origin, kind, email, reference, requestedAt) {
     subject: (kind === "requested" ? "We’re deleting your Onesa account" : "Your Onesa account is deleted") + " (" + reference + ")",
     text: lines.join("\n\n") + "\n\nOnesa UG\n",
     html: '<div style="font:16px/1.5 -apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;color:#10302a;max-width:560px">' +
-      // The Onesa Account lockup, as text: emails carry no images.
+      // The company lockup, onesa with the main logo's boxed UG, as text: emails carry no images.
       '<p style="margin:0 0 24px;font-size:26px;font-weight:800;line-height:1.1;letter-spacing:-0.03em;color:#102B29;white-space:nowrap">' +
-      'onesa<span style="margin-left:7px;font-size:11px;font-weight:400;letter-spacing:0.01em;color:#0B725E">account</span></p>' +
+      'onesa<span style="display:inline-block;box-sizing:border-box;width:14px;height:11px;overflow:hidden;margin-left:2px;border:1px solid #102B29;font-size:6px;font-weight:800;letter-spacing:0.02em;line-height:9px;text-align:center;vertical-align:baseline">UG</span></p>' +
       lines.map(line => "<p>" + esc(line).replace(esc(keep), '<a href="' + esc(keep) + '">' + esc(keep) + "</a>") + "</p>").join("") +
       '<p style="color:#5b6f69">Onesa UG</p></div>',
   };
@@ -633,6 +646,13 @@ export function createApp(store, env, client = authClient(env)) {
   // launch registry keep their reviewed return URL.
   const launchLink = (product, tier) => env.productLinks?.get(launchKey(product, tier)) ??
     returns.get(returnKey(product, "web", tier));
+  // A product here accepts an authenticator code up to eight hours old, within
+  // the Auth0 browser session where it was entered, for sign-in and refresh.
+  // Internal staff tools always do. Another product opts in with
+  // `factorSession: true` once it asks for a fresh code before sensitive
+  // changes (docs/admin-sessions.md).
+  const factorSession = (resource, product = resource.product) =>
+    internalProducts.has(product) || resource.factorSession === true;
   // Resolve current grants without enrollment or any other registration write.
   // The same precedence governs issuance and a Farmer factor's start/finish.
   function currentProductDecision(actor, resource) {
@@ -804,6 +824,8 @@ export function createApp(store, env, client = authClient(env)) {
     if (url.origin !== env.origin) return page("Wrong address", "<p>This address isn't part of your Onesa account.</p>" + nextStep(env.origin + "/account", "Open your Onesa account"), 400);
     if (p === "/health" && method === "GET")
       return Response.json({ status: "ok" });
+    if (p === companyLockupPath && method === "GET")
+      return new Response(companyLockup, { headers: { "content-type": "image/svg+xml; charset=utf-8" } });
     if (!store.currentFile())
       return new Response(null, { status: 503 });
     if (p === "/readyz" && method === "GET") {
@@ -864,11 +886,16 @@ export function createApp(store, env, client = authClient(env)) {
         return new Response(null, { status: 403 });
       const proof = authenticator.finishPasoFi(actor.id, clientId, audience, state, receipt, now, context);
       if (!proof) return new Response(null, { status: 403 });
-      // Internal staff tools reuse this code for the rest of the same Auth0
-      // browser session (eight hours at most); every other product still asks
-      // at each sign-in, because their own checks want proof under five minutes.
-      if (!farmerFactor && internalProducts.has(resource.product) && validAuthSession(session))
-        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now);
+      // Internal staff tools, and products that opted in, reuse this code for
+      // the rest of the same Auth0 browser session (eight hours at most). Every
+      // other product still asks at each sign-in, because its own checks want
+      // proof under five minutes.
+      if (!farmerFactor && factorSession(resource) && validAuthSession(session) &&
+          (resource.product !== "portal" || (proof.trust_browser === 1 &&
+            currentProductDecision(actor, resource)?.platform_administrator !== true)))
+        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now, resource.product);
+      else if (resource.product === "portal" && validAuthSession(session))
+        authenticator.forgetStaffFactor(actor.id, session);
       return Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) });
     }
     if (p === pasoFiFactorPath && ["GET", "POST"].includes(method)) {
@@ -887,10 +914,13 @@ export function createApp(store, env, client = authClient(env)) {
       }
       const browser = readCookie(req, "pasofi-authenticator");
       const flow = authenticator.showPasoFi(browser, now);
-      if (!flow) return stepExpired();
+      // All products share this endpoint. After the cookie expires, the form
+      // can select a fixed help link only. A live flow always owns the product.
+      if (!flow) return stepExpired(400, method === "POST" && url.search === "?product=pasofi");
       const product = flow.product ?? env.resources.get(flow.audience)?.product;
       useBrand(product);
       const isPasoFi = product === "pasofi";
+      const formPath = isPasoFi ? pasoFiFactorPath + "?product=pasofi" : pasoFiFactorPath;
       const isFarmer = product === "farmer" && flow.purpose === farmerMfaPurpose;
       const knownName = isPasoFi ? "PasoFi" : isFarmer ? "Onesa Farmer" : accountProducts.get(product)?.name;
       const productName = knownName ?? "your app";
@@ -910,10 +940,10 @@ export function createApp(store, env, client = authClient(env)) {
       if (method === "POST") {
         const input = new URLSearchParams(await req.text());
         if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), flow.csrf))
-          return isPasoFi ? page("Sign-in took too long", "<p>For your security, this step only lasts a few minutes. Sign in to PasoFi Staff again.</p>" +
-            nextStep("https://pasofi.mobile.onesa.eu/#staff", "Back to PasoFi Staff"), 403) : stepExpired(403);
+          return stepExpired(403, isPasoFi);
         const submitted = input.get("code") ?? "";
-        const outcome = authenticator.verifyPasoFi(browser, submitted, now);
+        const outcome = authenticator.verifyPasoFi(browser, submitted, now, input.get("trustBrowser") === "yes");
+        if (outcome.status === "expired") return stepExpired(400, isPasoFi);
         if (outcome.status === "verified") {
           const next = new URL("/continue", env.issuer);
           next.searchParams.set("state", outcome.state);
@@ -951,10 +981,14 @@ export function createApp(store, env, client = authClient(env)) {
         (flow.setupKey ? "" : '<p>Open your authenticator app and enter the 6-digit code it shows for Onesa.</p>') +
         '<p class="muted">Signed in as <strong><!--email_off-->' + esc(flow.email) + '<!--/email_off--></strong></p>' +
         authenticatorSetup(flow.email, flow.setupKey) + feedback + '<div class="authenticator-verification">' +
-        post(pasoFiFactorPath, flow.csrf,
+        post(formPath, flow.csrf,
           '<label>6-digit code<input name="code" required pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>' +
+          (product === "portal" && flow.enrolled
+            ? '<label><input type="checkbox" name="trustBrowser" value="yes"> Trust this browser for up to 8 hours</label>' +
+              '<p class="muted">Only on a private device. This applies to this Onesa session. Platform administrators and sensitive changes still require a new code.</p>'
+            : "") +
           '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>' +
-        (flow.setupKey ? "" : backupEntry(pasoFiFactorPath, flow.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
+        (flow.setupKey ? "" : backupEntry(formPath, flow.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
     }
     if (p === "/internal/signup-entry" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
@@ -1012,12 +1046,14 @@ export function createApp(store, env, client = authClient(env)) {
       }
       const decision = currentProductDecision(actor, resource);
       if (!decision) return new Response(null, { status: 403 });
-      // A code verified earlier in this same Auth0 browser session, for an
-      // internal staff tool, stands for the session. Platform administrators
-      // returned above and always verify again.
+      // A code verified earlier in this same Auth0 browser session stands for
+      // the session, on a sign-in and on a refresh of its tokens, for an
+      // internal staff tool or a product that opted in. Platform
+      // administrators returned above and always verify again.
       const factorTime = decision.require_mfa === true && decision.platform_administrator !== true &&
-        internalProducts.has(decision.product) && authenticator?.staffFactor(actor.id, session, Date.now());
-      return Response.json(factorTime ? { ...decision, factor_time: Math.floor(factorTime / 1000) } : decision);
+        factorSession(resource, decision.product) && authenticator?.staffFactor(actor.id, session, Date.now(), decision.product);
+      return Response.json(factorTime
+        ? { ...decision, factor_time: Math.floor(factorTime / 1000), factor_session: true } : decision);
     }
     if (p === "/account/registration/resume" && method === "GET") {
       const resumes = browserResumes(req);
@@ -1917,7 +1953,7 @@ export function createApp(store, env, client = authClient(env)) {
             ? post("/admin/change", session.csrf, hidden("kind", "deletion-finish") + hidden("id", request.id) +
                 "<p>Every step is done. Finishing removes the email address, sign-in links and authenticator Onesa Identity holds" +
                 (mailer ? ", after emailing the person that their account is deleted" : "") +
-                ". The security log stays until the end of the third year after each entry.</p>" +
+                ". The security log stays for 12 months after each entry.</p>" +
                 '<button class="primary">Finish deletion</button>')
             : '<p class="muted">Mark each step done once that app (or Auth0) has deleted the person’s data, then finish the deletion.</p>') +
           "</div></details></li>";
@@ -2066,6 +2102,9 @@ export function createApp(store, env, client = authClient(env)) {
     response.headers.set("cache-control", "no-store, no-transform");
     response.headers.set("strict-transport-security", "max-age=63072000; includeSubDomains");
     const requestUrl = new URL(req.url);
+    // The lockup image never changes under its path, so browsers may keep it.
+    if (requestUrl.pathname === companyLockupPath && response.status === 200)
+      response.headers.set("cache-control", "public, max-age=86400, no-transform");
     const staffVerification = requestUrl.pathname === pasoFiFactorPath;
     const accountVerification = requestUrl.pathname === "/account/authenticator";
     if (!response.headers.has("referrer-policy")) {

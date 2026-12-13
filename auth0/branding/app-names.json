@@ -1,0 +1,15 @@
+{
+  "_comment": "Auth0 application names. The hosted sign-in shows them as \"Sign in to <name>\" and \"Create your <name> account\", and emails use them in the subject. Shared clients get a name that fits every product using them.",
+  "names": {
+    "rJDO4bCpQpsJpcIhjMrniqobc5ELEup3": "Onesa",
+    "TD2esCUCjqrcbphJs7Lyo8VWyDuJiiS0": "Onesa Intranet",
+    "WILyfrGA51OPDPGP37T9QGdeYAl1Suoo": "Onesa Logistics",
+    "WmUeICqs0YlfsTABu6KGlsFsO99E8V27": "Onesa Farmer",
+    "2GH6mfLh2d9SSOOInPGYXE52wDtOD9Cp": "Onesa Factory",
+    "FNqa1wJoa7D0Ssr4BoRdhOnVymKa7Pih": "Onesa Robot & Drone",
+    "toAfd2aD67FIqdC87SkrXzt8zVkYRELH": "Onesa Mobile",
+    "rvtdn6j5HU9UoOAtKqwwap0zScztP42a": "Onesa AI Platform",
+    "EZ1wcVKAy90hqXXye9w16oG0S34zoiPt": "Onesa",
+    "X5RLaFllkhATu8iAWBsNJTw2a7cSIk0u": "PasoFi"
+  }
+}

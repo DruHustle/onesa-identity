@@ -126,7 +126,7 @@ function body(config, message) {
     '<tr><td style="height:4px;line-height:4px;font-size:0;background:{{ e_top }}">&nbsp;</td></tr>',
     '<tr><td style="background:{{ e_headerBg }};padding:20px 28px;font-family:{{ e_font }};color:{{ e_headerInk }}">',
     '<div style="font-size:26px;font-weight:800;line-height:1.1;letter-spacing:-0.03em;white-space:nowrap">onesa',
-    '{%- if e_lockup == "ug" -%}<span style="display:inline-block;box-sizing:border-box;width:18px;height:18px;overflow:hidden;margin-left:5px;border:1.5px solid {{ e_headerInk }};font-size:9px;font-weight:800;line-height:15px;text-align:center;vertical-align:baseline">UG</span>',
+    '{%- if e_lockup == "ug" -%}<span style="display:inline-block;box-sizing:border-box;width:14px;height:11px;overflow:hidden;margin-left:2px;border:1px solid {{ e_headerInk }};font-size:6px;font-weight:800;letter-spacing:0.02em;line-height:9px;text-align:center;vertical-align:baseline">UG</span>',
     '{%- else -%}<span style="margin-left:7px;font-size:11px;font-weight:400;letter-spacing:0.01em;color:{{ e_wordInk }}">{{ e_word }}</span>{%- endif -%}</div></td></tr>',
     '<tr><td style="padding:28px 28px 8px;font-family:{{ e_font }};color:{{ e_ink }}">',
     `<h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;color:{{ e_heading }}">${message.heading}</h1>`,

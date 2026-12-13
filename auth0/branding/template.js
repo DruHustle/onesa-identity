@@ -1,3 +1,5 @@
+// PARKED on Auth0's Free plan (the template endpoint answers 402; the frozen
+// trial template remains live as recorded on 2026-12-12, see README.md).
 // Builds the Universal Login page template (auth.onesa.eu) so the hosted
 // sign-in wears the look of the app a person came from, using the same
 // palettes as the Account pages (src/brands.js). Auth0 tells the template
@@ -25,11 +27,14 @@ const text = (value) => {
   return String(value);
 };
 const productParam = /^[a-z][a-z-]{0,27}$/;
-// A staff sign-in address is emitted into an href, so only plain https URLs.
-const staffUrl = (value) => {
-  if (!/^https:\/\/[a-z0-9.-]+(\/[A-Za-z0-9._~\/-]*)?$/.test(String(value))) throw Error("Unsafe staff sign-in URL " + JSON.stringify(value));
-  return String(value);
-};
+// Never take a destination from the sign-in request or a shared client.
+// The link is a fixed entry point. Do not forward the customer transaction.
+function staffUrl(id, client) {
+  if (id !== "X5RLaFllkhATu8iAWBsNJTw2a7cSIk0u" || client.shared || client.product !== "pasofi" ||
+      client.staffSignIn !== "https://pasofi.mobile.onesa.eu/admin")
+    throw Error("Unsafe staff sign-in URL or client");
+  return client.staffSignIn;
+}
 // Sign-in screens only: not sign-up, password reset or email verification.
 const signInPrompts = ["login", "login-id", "login-password"];
 
@@ -91,7 +96,7 @@ export function loginTemplate(config = clients) {
       (client.product ? `{%- assign onesa_app = "${client.product}" -%}` : "") +
       (client.name ? `{%- assign onesa_name = "${text(client.name)}" -%}` : "") +
       (client.shared ? '{%- assign onesa_shared = "yes" -%}' : "") +
-      (client.staffSignIn !== undefined ? `{%- assign onesa_staff = "${staffUrl(client.staffSignIn)}" -%}` : ""));
+      (client.staffSignIn !== undefined ? `{%- assign onesa_staff = "${staffUrl(id, client)}" -%}` : ""));
   }
   // Shared applications learn the product from the request; only known products are accepted.
   const offered = brandedProducts().filter((product) => productParam.test(product));
@@ -135,7 +140,7 @@ export function loginTemplate(config = clients) {
     '{%- if onesa_app != "" -%}<header class="onesa-app-bar"><span class="onesa-app-name">{{ onesa_name }}</span>' +
       '{%- if onesa_label != "" -%}<span class="onesa-app-label">{{ onesa_label }}</span>{%- endif -%}</header>{%- endif -%}',
     "{%- auth0:widget -%}",
-    '{%- if onesa_show_staff == "yes" -%}<p class="onesa-staff-link">{{ onesa_name }} staff? <a href="{{ onesa_staff }}">Staff sign-in</a></p>{%- endif -%}',
+    '{%- if onesa_show_staff == "yes" -%}<p class="onesa-staff-link">{{ onesa_name }} staff? <a rel="noreferrer" href="{{ onesa_staff }}">Staff sign-in</a></p>{%- endif -%}',
     "</body>",
     "</html>",
     "",
