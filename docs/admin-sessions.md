@@ -2,8 +2,8 @@
 
 Administrators and staff (every role for which Identity's decision says
 `require_mfa`) enter an Onesa authenticator code when they sign in. Identity
-can remember the verification time for the Auth0 browser session. It
-stores only a hash of the session ID, and keeps the timestamp for up to eight hours. A
+remembers that code against the Auth0 browser session it was entered in. It
+stores only a hash of the session ID, and keeps the code for eight hours. A
 product in the factor-session set uses that remembered code twice:
 
 - A later sign-in in the same session reuses the code, so no new code is
@@ -18,16 +18,46 @@ Documents, and Security. Any other product joins once it is ready, as
 described below. Until then nothing changes for it: Auth0 refuses its admin
 refreshes, so administrators sign in again after five minutes.
 
-## Portal browser preference
+## Trusted browsers (30 days)
 
-On the Portal code screen, select **Trust this browser for up to 8 hours** on
-a private device to reuse verification within that Auth0 session. Portal trust
-is separate from existing verification in other products. Leaving it
-unchecked clears remembered staff verification for that session when the
-challenge completes. Enrollment and recovery codes cannot grant trust.
-Platform administrator sign-ins and sensitive operations still need fresh
-verification. A five-minute Portal access token can expire independently.
-Sign in again using the existing Onesa session to obtain another one.
+On the code page of an ordinary product sign-in, the person may tick
+**Trust this browser for 30 days** (unticked by default; the hint says not to
+tick it on a shared computer). After a correct code from the authenticator app
+already set up, Identity:
+
+- gives the browser a random token in the cookie `__Host-onesa-trusted-browser`
+  (`Secure; HttpOnly; SameSite=Lax; Path=/`, 30 days, no `Domain`);
+- stores only the token's SHA-256 hash in `trusted_browsers`, with the
+  account, a hash bound to the current authenticator, a plain label such as
+  "Chrome on Mac", and the times it was added, last used and ends.
+
+At the next ordinary sign-in the Action sends that browser to the code page as
+usual. The page finds the token for that account and authenticator and returns
+the browser to Auth0 at once, without a code. The flow's verification time is
+that moment, so the token's `mfa_time` is the time of the trusted check. One
+cookie can hold the tokens of up to four accounts used in the same browser.
+
+**Never trusted:** step-ups (`prompt=login`, any `max_age`, any ACR except
+Portal's plain multi-factor ACR, which Portal sends on every sign-in), Portal
+operation and Farmer sensitive-action checks, platform administrators, PasoFi
+staff (shared site computers), a first authenticator setup and a backup code.
+Account's own checks (replacing the authenticator, backup codes, deleting the
+account, the administrator console and its approvals) use their own code page
+and never look at the cookie.
+
+**Trust ends:**
+
+- after 30 days, counted from when it was added;
+- when the password changes: the Action sends Auth0's `last_password_reset`,
+  and Identity removes trust added before it;
+- when the authenticator is replaced, reset or removed;
+- when the account is suspended or deleted, a grant is revoked or its role
+  changes, a product administrator role is removed, or a registration or
+  staff request is revoked or rejected (database triggers, whatever code
+  makes the change);
+- when the person removes it in Account security → Trusted browsers, or uses
+  **Sign out everywhere**, which also ends every Account session and
+  remembered code.
 
 ## When the remembered code stops counting
 

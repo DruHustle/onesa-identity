@@ -9,9 +9,20 @@ const limitWindow = 600000;
 export const staffFactorSession = 8 * 3600 * 1000;
 export const validAuthSession = session =>
   typeof session === "string" && session.length >= 8 && session.length <= 512;
-// A Portal opt-in cannot be inferred from an older or another product's session.
-const sessionHash = (session, product) =>
-  digest((product === "portal" ? "portal-auth0-session:" : "auth0-session:") + session);
+const sessionHash = session => digest("auth0-session:" + session);
+// Trusted browsers (owner request 2026-12-14): after a code, someone may tick
+// "Trust this browser". For 30 days that browser then completes an ordinary
+// product sign-in without a code. The browser holds a random token in an
+// HttpOnly cookie; only its hash is stored, bound to the account and to the
+// authenticator it was created with. Step-ups, platform administrators,
+// PasoFi staff and Account's own checks never use it.
+export const trustedBrowserLifetime = 30 * 86400000;
+export const trustedBrowsersPerAccount = 10;
+// One cookie can hold the trust of a few accounts used in the same browser.
+export const trustedBrowserTokensPerCookie = 4;
+export const trustedBrowserTokens = value => String(value ?? "").split(".")
+  .filter(token => /^[\w-]{43}$/.test(token)).slice(0, trustedBrowserTokensPerCookie);
+const authenticatorBinding = ciphertext => digest("trusted-browser-authenticator:" + ciphertext);
 // Backup codes: ten one-time codes for when the phone is lost. 10 characters
 // from 32 letters and digits (no 0/O or 1/I) is 50 bits each. Only a keyed
 // hash is stored, so the database alone can't be used to guess them.
@@ -93,6 +104,19 @@ export function accountAuthenticator(store, key) {
     store.run(`INSERT INTO account_authenticator_limits VALUES(?,?,1) ON CONFLICT(id) DO UPDATE SET
       failures=CASE WHEN ends_at>? THEN failures+1 ELSE 1 END,
       ends_at=CASE WHEN ends_at>? THEN ends_at ELSE excluded.ends_at END`, id, now + limitWindow, now, now);
+  }
+  function trustedToken(id, tokens, now) {
+    const factor = store.one(`SELECT a.ciphertext FROM account_authenticators a
+      JOIN accounts c ON c.id=a.id AND c.status='active' WHERE a.id=?`, id);
+    if (!factor) return null;
+    const binding = authenticatorBinding(factor.ciphertext);
+    for (const token of trustedBrowserTokens(tokens)) {
+      const row = store.one(`SELECT token_hash FROM trusted_browsers
+        WHERE token_hash=? AND id=? AND expires>? AND created_at<=? AND authenticator_hash=?`,
+      digest(token), id, now, now, binding);
+      if (row) return row.token_hash;
+    }
+    return null;
   }
   return {
     enrolled(accountId) {
@@ -180,9 +204,9 @@ export function accountAuthenticator(store, key) {
       const enrollment = mode === "state" && allowEnrollment === true &&
         !store.one("SELECT 1 FROM account_authenticators WHERE id=?", id) ? seal(randomBytes(20), id) : null;
       store.run("DELETE FROM pasofi_authenticator_flows WHERE expires<=?", now);
-      store.run(`INSERT INTO pasofi_authenticator_flows(ticket_hash,id,client,audience,expires,continuation,enrollment,product,purpose,nonce)
-        VALUES(?,?,?,?,?,?,?,?,?,?)`, digest(ticket), id, client, audience, now + validity, mode, enrollment,
-      context.product ?? null, context.purpose ?? null, context.nonce ?? null);
+      store.run(`INSERT INTO pasofi_authenticator_flows(ticket_hash,id,client,audience,expires,continuation,enrollment,product,purpose,nonce,trust_eligible)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)`, digest(ticket), id, client, audience, now + validity, mode, enrollment,
+      context.product ?? null, context.purpose ?? null, context.nonce ?? null, context.trust === true ? 1 : 0);
       return ticket;
     },
     bindPasoFi(ticket, state, now) {
@@ -194,17 +218,21 @@ export function accountAuthenticator(store, key) {
       return updated.changes ? browser : null;
     },
     showPasoFi(browser, now) {
-      const flow = store.one(`SELECT f.id,f.csrf,a.email,f.audience,f.product,f.purpose,f.continuation,f.enrollment,p.ciphertext IS NOT NULL AS enrolled
+      const flow = store.one(`SELECT f.id,f.csrf,a.email,f.audience,f.product,f.purpose,f.continuation,f.enrollment,f.trust_eligible,
+          p.ciphertext IS NOT NULL AS enrolled
         FROM pasofi_authenticator_flows f JOIN accounts a ON a.id=f.id AND a.status='active'
         LEFT JOIN account_authenticators p ON p.id=f.id
         WHERE f.browser_hash=? AND f.expires>? AND f.verified_at IS NULL`, digest(browser), now);
       return flow && { csrf: flow.csrf, email: flow.email, audience: flow.audience, product: flow.product, purpose: flow.purpose,
         enrolled: flow.enrolled, continuation: flow.continuation,
+        // Only an ordinary sign-in with an authenticator already set up.
+        trustEligible: flow.trust_eligible === 1 && Boolean(flow.enrolled) && flow.purpose === null,
         setupKey: !flow.enrolled && flow.enrollment ? base32(open(flow.enrollment, flow.id)) : null };
     },
-    verifyPasoFi(browser, code, now, trustBrowser = false) {
+    verifyPasoFi(browser, code, now) {
       return store.atomic(() => {
-        const flow = store.one(`SELECT f.id,f.state,f.product,f.continuation,f.enrollment,f.attempts,p.ciphertext,p.last_counter,l.failures
+        const flow = store.one(`SELECT f.id,f.state,f.product,f.purpose,f.continuation,f.enrollment,f.attempts,f.trust_eligible,
+          p.ciphertext,p.last_counter,l.failures
           FROM pasofi_authenticator_flows f LEFT JOIN account_authenticators p ON p.id=f.id
           JOIN accounts a ON a.id=f.id AND a.status='active'
           LEFT JOIN account_authenticator_limits l ON l.id=f.id AND l.ends_at>?
@@ -229,38 +257,96 @@ export function accountAuthenticator(store, key) {
           store.audit(flow.id, "authenticator-enrolled", flow.id, { product: flow.product ?? "pasofi" });
         }
         store.run("DELETE FROM account_authenticator_limits WHERE id=?", flow.id);
-        store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,receipt_hash=?,enrollment=NULL,trust_browser=? WHERE browser_hash=?",
-          now, receipt ? digest(receipt) : null,
-          trustBrowser && flow.product === "portal" && flow.ciphertext && approved !== "backup" ? 1 : 0, digest(browser));
-        return {status:"verified",state:flow.state,receipt};
+        store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,receipt_hash=?,enrollment=NULL WHERE browser_hash=?",
+          now, receipt ? digest(receipt) : null, digest(browser));
+        // A browser can be trusted after a code from the app already set up,
+        // never after a first setup or a backup code (a lost phone).
+        const trustable = flow.trust_eligible === 1 && flow.purpose === null &&
+          Boolean(flow.ciphertext) && approved !== "backup";
+        return {status:"verified",state:flow.state,receipt,trustable,id:flow.id};
+      });
+    },
+    // A new trusted browser for this account and its current authenticator.
+    // Returns the cookie token, or null without an authenticator.
+    trustBrowser(id, label, now) {
+      return store.atomic(() => {
+        const factor = store.one("SELECT ciphertext FROM account_authenticators WHERE id=?", id);
+        if (!factor) return null;
+        const token = secret();
+        store.run("DELETE FROM trusted_browsers WHERE expires<=?", now);
+        store.run(`INSERT INTO trusted_browsers(token_hash,ref,id,authenticator_hash,label,created_at,expires)
+          VALUES(?,?,?,?,?,?,?)`, digest(token), randomBytes(12).toString("base64url"), id,
+        authenticatorBinding(factor.ciphertext), String(label).slice(0, 80), now, now + trustedBrowserLifetime);
+        // Keep the newest few; an older one is forgotten.
+        store.run(`DELETE FROM trusted_browsers WHERE id=? AND token_hash NOT IN
+          (SELECT token_hash FROM trusted_browsers WHERE id=? ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+        id, id, trustedBrowsersPerAccount);
+        store.audit(id, "trusted-browser-added", id, { label: String(label).slice(0, 80), days: trustedBrowserLifetime / 86400000 });
+        return token;
+      });
+    },
+    // The hash of the trusted-browser token this browser holds for the
+    // account, while it is unexpired and its authenticator is unchanged.
+    trustedBrowser: trustedToken,
+    // Completes an ordinary sign-in in a trusted browser without a code. The
+    // verification time is now, the moment the trusted browser was checked.
+    completeTrusted(browser, tokens, now) {
+      return store.atomic(() => {
+        const flow = store.one(`SELECT f.id,f.state,f.trust_eligible,f.purpose,f.continuation FROM pasofi_authenticator_flows f
+          JOIN accounts a ON a.id=f.id AND a.status='active'
+          JOIN account_authenticators p ON p.id=f.id
+          WHERE f.browser_hash=? AND f.expires>? AND f.verified_at IS NULL`, digest(browser), now);
+        if (!flow || flow.trust_eligible !== 1 || flow.purpose !== null || flow.continuation !== "state") return null;
+        const trusted = trustedToken(flow.id, tokens, now);
+        if (!trusted) return null;
+        store.run("UPDATE trusted_browsers SET last_used_at=? WHERE token_hash=?", now, trusted);
+        store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,enrollment=NULL,trusted_by=? WHERE browser_hash=?",
+          now, trusted, digest(browser));
+        return { state: flow.state };
+      });
+    },
+    trustedBrowsers(id, now) {
+      return store.all(`SELECT token_hash,ref,label,created_at,expires,last_used_at FROM trusted_browsers
+        WHERE id=? AND expires>? ORDER BY created_at DESC`, id, now);
+    },
+    // Removing trust needs no code: it only takes access away.
+    removeTrustedBrowser(id, ref) {
+      return store.atomic(() => {
+        const removed = store.one("DELETE FROM trusted_browsers WHERE id=? AND ref=? RETURNING token_hash,label", id, String(ref ?? ""));
+        if (removed) store.audit(id, "trusted-browser-removed", id, { label: removed.label });
+        return removed?.token_hash ?? null;
+      });
+    },
+    // A password changed in Auth0 after a browser was trusted ends that trust.
+    forgetTrustBefore(id, changedAt) {
+      if (!Number.isSafeInteger(changedAt) || changedAt <= 0) return 0;
+      return store.atomic(() => {
+        const removed = store.run("DELETE FROM trusted_browsers WHERE id=? AND created_at<?", id, changedAt).changes;
+        if (removed) store.audit(id, "trusted-browsers-removed", id, { reason: "password-changed", count: removed });
+        return removed;
       });
     },
     // Bound to the person and to the Auth0 session of the browser that entered
     // the code: another device, or a new sign-in after sign-out, has another
     // session and must enter its own code.
-    rememberStaffFactor(id, session, verifiedAt, now, product) {
+    rememberStaffFactor(id, session, verifiedAt, now) {
       if (!validAuthSession(session) || !Number.isSafeInteger(verifiedAt) || verifiedAt > now) return;
       store.run("DELETE FROM staff_factor_sessions WHERE verified_at<=?", now - staffFactorSession);
       store.run(`INSERT INTO staff_factor_sessions VALUES(?,?,?)
         ON CONFLICT(session_hash) DO UPDATE SET id=excluded.id, verified_at=excluded.verified_at`,
-      sessionHash(session, product), id, verifiedAt);
+      sessionHash(session), id, verifiedAt);
     },
-    forgetStaffFactor(id, session) {
-      if (validAuthSession(session))
-        store.run("DELETE FROM staff_factor_sessions WHERE id=? AND session_hash IN (?,?)",
-          id, sessionHash(session), sessionHash(session, "portal"));
-    },
-    staffFactor(id, session, now, product) {
+    staffFactor(id, session, now) {
       if (!validAuthSession(session)) return undefined;
       return store.one(`SELECT verified_at FROM staff_factor_sessions
         WHERE session_hash=? AND id=? AND verified_at>? AND verified_at<=?`,
-      sessionHash(session, product), id, now - staffFactorSession, now)?.verified_at;
+      sessionHash(session), id, now - staffFactorSession, now)?.verified_at;
     },
     finishPasoFi(id, client, audience, state, receipt, now, context = {}) {
       const receiptHash = receipt ? digest(receipt) : null;
       return store.one(`DELETE FROM pasofi_authenticator_flows WHERE id=? AND client=? AND audience=?
         AND state=? AND ((continuation='state' AND ? IS NULL) OR (continuation='receipt' AND receipt_hash=?))
-        AND purpose IS ? AND nonce IS ? AND verified_at>? AND expires>? RETURNING verified_at,trust_browser`,
+        AND purpose IS ? AND nonce IS ? AND verified_at>? AND expires>? RETURNING verified_at`,
       id, client, audience, state, receiptHash, receiptHash, context.purpose ?? null, context.nonce ?? null, now-validity, now);
     },
   };

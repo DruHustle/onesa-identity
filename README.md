@@ -74,6 +74,8 @@ Every other privileged product role uses the same step. When Identity's decision
 - a request for a fresh factor (the multi-factor `acr_values`, `prompt=login` or `max_age=0`);
 - every other product. Their own checks want proof less than five minutes old.
 
+**Trusted browsers.** On an ordinary product sign-in, the code page offers **Trust this browser for 30 days**. A ticked browser then skips the code at later ordinary sign-ins of that account for 30 days. Step-ups, platform administrators, PasoFi staff and Account's own checks always ask. Password, authenticator or access changes, removal in Account security, and Sign out everywhere end the trust. See `docs/admin-sessions.md`.
+
 Refreshes are unchanged, because Auth0 Free does not tie a refresh token to its session. Products that need recent proof for a risky action check `mfa_time` themselves and step up, for example Security administrators and owners.
 
 ### Onesa Farmer sensitive-action verification

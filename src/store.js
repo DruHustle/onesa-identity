@@ -215,6 +215,18 @@ export function openStore(path, { existingOnly = false } = {}) {
       verified_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS staff_factor_session_age ON staff_factor_sessions(verified_at);
+    -- A browser someone chose to trust after entering an authenticator code at
+    -- a product sign-in (see authenticator.js). Only the hash of the cookie's
+    -- random token is kept, bound to the account and its authenticator.
+    CREATE TABLE IF NOT EXISTS trusted_browsers(
+      token_hash TEXT PRIMARY KEY,
+      ref TEXT NOT NULL UNIQUE,
+      id TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+      authenticator_hash TEXT NOT NULL,
+      label TEXT NOT NULL,
+      created_at INTEGER NOT NULL, expires INTEGER NOT NULL, last_used_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS trusted_browsers_account ON trusted_browsers(id);
     CREATE TABLE IF NOT EXISTS recovery_limit(id TEXT PRIMARY KEY REFERENCES accounts, next INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS verification_email_limit(subject_hash TEXT PRIMARY KEY, next INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS account_deletion_requests(
@@ -238,10 +250,10 @@ export function openStore(path, { existingOnly = false } = {}) {
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN continuation TEXT NOT NULL DEFAULT 'receipt' CHECK(continuation IN ('receipt','state'))");
     if (!columns.has("enrollment"))
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN enrollment TEXT");
-    for (const column of ["product", "purpose", "nonce"])
+    for (const column of ["product", "purpose", "nonce", "trusted_by"])
       if (!columns.has(column)) db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN " + column + " TEXT");
-    if (!columns.has("trust_browser"))
-      db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN trust_browser INTEGER NOT NULL DEFAULT 0");
+    if (!columns.has("trust_eligible"))
+      db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN trust_eligible INTEGER NOT NULL DEFAULT 0");
     const deletion = new Set(all("PRAGMA table_info(account_deletion_requests)").map(row => row.name));
     for (const column of ["reference", "method"])
       if (!deletion.has(column)) db.exec("ALTER TABLE account_deletion_requests ADD COLUMN " + column + " TEXT");
@@ -355,6 +367,36 @@ export function openStore(path, { existingOnly = false } = {}) {
     db.exec("ROLLBACK");
     throw error;
   }
+  // Trust in a browser ends whenever the account's access or authenticator
+  // changes, whichever code path makes the change: the authenticator is
+  // replaced or removed, the account stops being active, a role or grant is
+  // reduced or removed, or a registration or staff request is revoked or
+  // rejected. Retention's carried-forward entries change nothing.
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS trusted_browsers_authenticator_replaced
+      AFTER UPDATE OF ciphertext ON account_authenticators WHEN NEW.ciphertext IS NOT OLD.ciphertext
+      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS trusted_browsers_authenticator_removed
+      AFTER DELETE ON account_authenticators
+      BEGIN DELETE FROM trusted_browsers WHERE id=OLD.id; END;
+    CREATE TRIGGER IF NOT EXISTS trusted_browsers_account_inactive
+      AFTER UPDATE OF status ON accounts WHEN NEW.status<>'active'
+      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS trusted_browsers_grant_reduced
+      AFTER UPDATE OF role,status ON grants WHEN OLD.status='active' AND (NEW.status<>'active' OR NEW.role<>OLD.role)
+      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS trusted_browsers_grant_removed
+      AFTER DELETE ON grants WHEN OLD.status='active'
+      BEGIN DELETE FROM trusted_browsers WHERE id=OLD.id; END;
+    CREATE TRIGGER IF NOT EXISTS trusted_browsers_administrator_revoked
+      AFTER UPDATE OF status ON product_administrators WHEN OLD.status='active' AND NEW.status<>'active'
+      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.id; END;
+    CREATE TRIGGER IF NOT EXISTS trusted_browsers_request_withdrawn
+      AFTER INSERT ON audit WHEN NEW.actor<>'retention' AND NEW.target IS NOT NULL
+        AND NEW.action IN ('shared-registration','product-administrator-request','product-staff-request')
+        AND json_extract(NEW.detail,'$.status') IN ('revoked','rejected','deleted')
+      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.target; END;
+  `);
   verifyAuditChain();
   db.exec("CREATE INDEX IF NOT EXISTS audit_shared_registrations ON audit(target,seq) WHERE action='shared-registration'");
   db.exec("CREATE INDEX IF NOT EXISTS audit_product_administrator_requests ON audit(target,seq) WHERE action='product-administrator-request'");
@@ -711,6 +753,7 @@ export function openStore(path, { existingOnly = false } = {}) {
       run("DELETE FROM sessions WHERE id=?", id);
       run("DELETE FROM pasofi_authenticator_flows WHERE id=?", id);
       run("DELETE FROM staff_factor_sessions WHERE id=?", id);
+      run("DELETE FROM trusted_browsers WHERE id=?", id);
       run("DELETE FROM account_authenticator_limits WHERE id=?", id);
       run("DELETE FROM account_authenticators WHERE id=?", id);
       run("DELETE FROM account_backup_codes WHERE id=?", id);
@@ -798,6 +841,7 @@ export function openStore(path, { existingOnly = false } = {}) {
       run("DELETE FROM account_backup_codes WHERE id=?", id);
       run("DELETE FROM account_authenticator_limits WHERE id=?", id);
       run("DELETE FROM staff_factor_sessions WHERE id=?", id);
+      run("DELETE FROM trusted_browsers WHERE id=?", id);
       run("DELETE FROM pasofi_authenticator_flows WHERE id=?", id);
       run("DELETE FROM sessions WHERE id=?", id);
       run("UPDATE accounts SET revision=revision+1 WHERE id=?", id);
