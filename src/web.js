@@ -4,7 +4,10 @@ import { readFileSync } from "node:fs";
 import qrcode from "qrcode-generator";
 import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { accountAuthenticator, backupCodeCount, backupCodeInput, validAuthSession } from "./authenticator.js";
+import {
+  accountAuthenticator, backupCodeCount, backupCodeInput, validAuthSession,
+  trustedBrowserLifetime, trustedBrowserTokens, trustedBrowserTokensPerCookie,
+} from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
 import { createMailer } from "./mail.js";
 import { currentBrand, useBrand, withBrandScope } from "./brands.js";
@@ -37,6 +40,23 @@ const cookie = (name, value, seconds) =>
   value +
   "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" +
   seconds;
+// The browser keeps the random tokens (one per account it is trusted for,
+// newest first) for 30 days. Each one is checked against its own record.
+const trustedBrowserCookie = tokens => cookie("trusted-browser",
+  [...new Set(tokens)].slice(0, trustedBrowserTokensPerCookie).join("."),
+  tokens.length ? trustedBrowserLifetime / 1000 : 0);
+// A plain name for a trusted browser in the account's list. Only this label
+// is kept, never the full user agent.
+export function browserLabel(agent) {
+  const value = String(agent ?? "");
+  const browser = /Edg(?:e|A|iOS)?\//.test(value) ? "Edge" : /OPR\/|Opera/.test(value) ? "Opera"
+    : /Firefox\/|FxiOS\//.test(value) ? "Firefox" : /SamsungBrowser\//.test(value) ? "Samsung Internet"
+    : /Chrome\/|CriOS\//.test(value) ? "Chrome" : /Safari\//.test(value) ? "Safari" : "A browser";
+  const system = /iPhone/.test(value) ? "iPhone" : /iPad/.test(value) ? "iPad" : /Android/.test(value) ? "Android"
+    : /CrOS/.test(value) ? "ChromeOS" : /Macintosh|Mac OS X/.test(value) ? "Mac" : /Windows/.test(value) ? "Windows"
+    : /Linux/.test(value) ? "Linux" : "";
+  return system ? browser + " on " + system : browser;
+}
 const readCookie = (req, key) =>
   (req.headers.get("cookie") ?? "")
     .split(/;\s*/)
@@ -234,6 +254,14 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .security-item + .security-item { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
       .security-item h3 { margin: 0 0 .4rem; font-size: 1rem; color: var(--heading); }
       .security-item p { margin-bottom: .5rem; }
+      .authenticator-verification label.trust-browser { display: flex; align-items: flex-start; gap: .6rem; font-weight: 600; line-height: 1.35; }
+      .authenticator-verification .trust-browser input { flex: none; width: 1.3rem; height: 1.3rem; min-height: 0; margin: .05rem 0 0; padding: 0; accent-color: var(--accent); }
+      .authenticator-verification .trust-browser-hint { margin: -.4rem 0 0 1.9rem; font-size: .9rem; }
+      .trusted-browsers { margin: .25rem 0 .75rem; padding: 0; list-style: none; }
+      .trusted-browsers li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .35rem .75rem; padding: .6rem 0; border-top: 1px solid var(--line); }
+      .trusted-browsers li:first-child { border-top: 0; padding-top: 0; }
+      .trusted-browsers form { margin: 0; }
+      .trusted-browsers button { min-height: 36px; padding: .3rem .7rem; }
       .text-action, .open-product, .actions > a:not(.primary), .help > summary { display: inline-flex; align-items: center; min-height: 44px; }
       .authenticator-setup { display: grid; gap: 1rem; margin: 0 0 1.5rem; padding-left: 1.25rem; }
       .authenticator-setup li { padding-left: .25rem; }
@@ -278,6 +306,8 @@ const supportLine = (brand = currentBrand()) => brand.product === "pasofi"
 const deletionPath = "/account/delete";
 const backupCodesPath = "/account/backup-codes";
 const replaceAuthenticatorPath = "/account/authenticator/replace";
+const trustedBrowsersPath = "/account/trusted-browsers/remove";
+const signOutEverywherePath = "/account/sign-out-everywhere";
 const nextStep = (href, label) => '<p class="next"><a class="primary" href="' + esc(href) + '">' + esc(label) + "</a></p>";
 const stepExpired = (status = 400, pasoFiStaff = false) => page("Sign-in took too long", pasoFiStaff
   ? "<p>This verification has expired. Return to PasoFi Staff and sign in again for a new code check.</p>" +
@@ -862,7 +892,8 @@ export function createApp(store, env, client = authClient(env)) {
     if (["/internal/pasofi-authenticator/start", "/internal/pasofi-authenticator/finish"].includes(p) && method === "POST") {
       if (!authenticator || !compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
-      const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce, redirectUri, session } = await req.json();
+      const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce, redirectUri, session,
+        trust, passwordChangedAt } = await req.json();
       const resource = resourceFor(audience, redirectUri);
       const actor = typeof subject === "string" && subject.length <= 512 && store.lookup(env.issuer, subject);
       if (!actor || actor.status !== "active" || !resource?.clients.includes(clientId))
@@ -879,8 +910,18 @@ export function createApp(store, env, client = authClient(env)) {
         return new Response(null, { status: 403 });
       const context = { product: resource.product, purpose, nonce };
       const now = Date.now();
-      if (p.endsWith("/start"))
+      if (p.endsWith("/start")) {
+        // A password changed since a browser was trusted ends that trust.
+        if (Number.isSafeInteger(passwordChangedAt) && passwordChangedAt > 0 && passwordChangedAt <= now + 300000)
+          authenticator.forgetTrustBefore(actor.id, passwordChangedAt);
+        // The Action marks an ordinary sign-in; a step-up never is one. A
+        // trusted browser never stands in for a platform administrator's
+        // code, a Farmer sensitive action, or PasoFi staff, who sign in on
+        // shared site computers.
+        context.trust = trust === "sign-in" && !farmerFactor && resource.product !== "pasofi" &&
+          currentProductDecision(actor, resource)?.platform_administrator !== true;
         return Response.json({ ticket: authenticator.startPasoFi(actor.id, clientId, audience, now, continuation, allowEnrollment, context) });
+      }
       if ((receipt !== undefined && (typeof receipt !== "string" || !/^[\w-]{43}$/.test(receipt))) ||
           typeof state !== "string" || !/^[\w.~\-]{16,1024}$/.test(state))
         return new Response(null, { status: 403 });
@@ -890,12 +931,8 @@ export function createApp(store, env, client = authClient(env)) {
       // the rest of the same Auth0 browser session (eight hours at most). Every
       // other product still asks at each sign-in, because its own checks want
       // proof under five minutes.
-      if (!farmerFactor && factorSession(resource) && validAuthSession(session) &&
-          (resource.product !== "portal" || (proof.trust_browser === 1 &&
-            currentProductDecision(actor, resource)?.platform_administrator !== true)))
-        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now, resource.product);
-      else if (resource.product === "portal" && validAuthSession(session))
-        authenticator.forgetStaffFactor(actor.id, session);
+      if (!farmerFactor && factorSession(resource) && validAuthSession(session))
+        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now);
       return Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) });
     }
     if (p === pasoFiFactorPath && ["GET", "POST"].includes(method)) {
@@ -924,6 +961,32 @@ export function createApp(store, env, client = authClient(env)) {
       const isFarmer = product === "farmer" && flow.purpose === farmerMfaPurpose;
       const knownName = isPasoFi ? "PasoFi" : isFarmer ? "Onesa Farmer" : accountProducts.get(product)?.name;
       const productName = knownName ?? "your app";
+      // Chromium applies the verification form's CSP to its HTTP redirects. A
+      // new document starts the provider return as a GET. The continue URL
+      // works once. A click while the automatic return is still loading opens
+      // it a second time, and Auth0's error page then replaces the app's
+      // answer. The link stays hidden until the automatic return has had ten
+      // seconds.
+      const returning = (state, status, cookies) => {
+        const next = new URL("/continue", env.issuer);
+        next.searchParams.set("state", state);
+        const response = page("Returning to " + productName,
+          '<p role="status">' + esc(status) + '</p>' +
+          '<div class="fallback"><p class="muted">Still on this page?</p>' +
+          '<a class="primary" rel="noreferrer" href="' + esc(next.href) + '">Continue to ' + esc(productName) + '</a></div>',
+          200, false, false, next.href);
+        response.headers.set("referrer-policy", "no-referrer");
+        response.headers.append("set-cookie", cookie("pasofi-authenticator", "", 0));
+        for (const value of cookies) response.headers.append("set-cookie", value);
+        return response;
+      };
+      // A browser trusted for this account finishes an ordinary sign-in at
+      // once, without a code.
+      if (method === "GET" && flow.trustEligible) {
+        const trusted = authenticator.completeTrusted(browser, readCookie(req, "trusted-browser"), now);
+        if (trusted) return returning(trusted.state,
+          "You trusted this browser, so you don’t need a code. Taking you back to " + productName + ".", []);
+      }
       if (!flow.enrolled && !flow.setupKey) {
         // A first authenticator is added only right after a password. Account
         // security adds it for a sign-in that reused a session or another login.
@@ -942,33 +1005,26 @@ export function createApp(store, env, client = authClient(env)) {
         if (req.headers.get("origin") !== env.origin || !compare(input.get("csrf"), flow.csrf))
           return stepExpired(403, isPasoFi);
         const submitted = input.get("code") ?? "";
-        const outcome = authenticator.verifyPasoFi(browser, submitted, now, input.get("trustBrowser") === "yes");
+        const outcome = authenticator.verifyPasoFi(browser, submitted, now);
         if (outcome.status === "expired") return stepExpired(400, isPasoFi);
         if (outcome.status === "verified") {
           const next = new URL("/continue", env.issuer);
           next.searchParams.set("state", outcome.state);
-          if (!outcome.receipt) {
-            // Chromium applies the verification form's CSP to its HTTP
-            // redirects. A new document starts the provider return as a GET.
-            // The continue URL works once. A click while the automatic return
-            // is still loading opens it a second time, and Auth0's error page
-            // then replaces the app's answer. The link stays hidden until the
-            // automatic return has had ten seconds.
-            const response = page("Returning to " + productName,
-              '<p role="status">Your authenticator was verified. Taking you back to ' + esc(productName) + '.</p>' +
-              '<div class="fallback"><p class="muted">Still on this page?</p>' +
-              '<a class="primary" rel="noreferrer" href="' + esc(next.href) + '">Continue to ' + esc(productName) + '</a></div>',
-              200, false, false, next.href);
-            response.headers.set("referrer-policy", "no-referrer");
-            response.headers.append("set-cookie", cookie("pasofi-authenticator", "", 0));
-            return response;
+          const trustCookies = [];
+          if (input.getAll("trustBrowser").length === 1 && input.get("trustBrowser") === "yes" && outcome.trustable) {
+            const token = authenticator.trustBrowser(outcome.id, browserLabel(req.headers.get("user-agent")), now);
+            if (token) trustCookies.push(trustedBrowserCookie([token, ...trustedBrowserTokens(readCookie(req, "trusted-browser"))]));
           }
+          if (!outcome.receipt) return returning(outcome.state,
+            (trustCookies.length ? "Your authenticator was verified, and this browser is trusted for 30 days. "
+              : "Your authenticator was verified. ") + "Taking you back to " + productName + ".", trustCookies);
           const response = page("Authenticator verified",
             '<form method="post" action="' + esc(next.href) + '">' +
             hidden("onesa_factor_receipt", outcome.receipt) +
             '<button class="primary">Continue to ' + esc(isPasoFi ? "PasoFi Staff" : productName) + '</button></form>');
           response.headers.set("referrer-policy", "no-referrer");
           response.headers.append("set-cookie", cookie("pasofi-authenticator", "", 0));
+          for (const value of trustCookies) response.headers.append("set-cookie", value);
           return response;
         }
         if (outcome.status === "limited") return page("Wait before trying again",
@@ -983,9 +1039,10 @@ export function createApp(store, env, client = authClient(env)) {
         authenticatorSetup(flow.email, flow.setupKey) + feedback + '<div class="authenticator-verification">' +
         post(formPath, flow.csrf,
           '<label>6-digit code<input name="code" required pattern="[0-9]{6}" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>' +
-          (product === "portal" && flow.enrolled
-            ? '<label><input type="checkbox" name="trustBrowser" value="yes"> Trust this browser for up to 8 hours</label>' +
-              '<p class="muted">Only on a private device. This applies to this Onesa session. Platform administrators and sensitive changes still require a new code.</p>'
+          (flow.trustEligible
+            ? '<label class="trust-browser"><input type="checkbox" name="trustBrowser" value="yes">' +
+              '<span>Trust this browser for 30 days</span></label>' +
+              '<p class="muted trust-browser-hint">You won’t need a code to sign in here. Don’t tick this on a shared computer.</p>'
             : "") +
           '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>' +
         (flow.setupKey ? "" : backupEntry(formPath, flow.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
@@ -1051,7 +1108,7 @@ export function createApp(store, env, client = authClient(env)) {
       // internal staff tool or a product that opted in. Platform
       // administrators returned above and always verify again.
       const factorTime = decision.require_mfa === true && decision.platform_administrator !== true &&
-        factorSession(resource, decision.product) && authenticator?.staffFactor(actor.id, session, Date.now(), decision.product);
+        factorSession(resource, decision.product) && authenticator?.staffFactor(actor.id, session, Date.now());
       return Response.json(factorTime
         ? { ...decision, factor_time: Math.floor(factorTime / 1000), factor_session: true } : decision);
     }
@@ -1579,6 +1636,19 @@ export function createApp(store, env, client = authClient(env)) {
         const enrolled = authenticator?.enrolled(session.id);
         const backupLeft = enrolled ? authenticator.backupCodesLeft(session.id) : 0;
         const factorLink = "/verify-factor?return=%2Faccount%23account-security";
+        const listedAt = Date.now();
+        const trusted = enrolled ? authenticator.trustedBrowsers(session.id, listedAt) : [];
+        const here = new Set(trustedBrowserTokens(readCookie(req, "trusted-browser")).map(token => digest(token)));
+        const trustedItem = enrolled ? '<div class="security-item" id="trusted-browsers"><h3>Trusted browsers</h3>' + (trusted.length
+          ? '<p class="muted">These browsers don’t ask for a code when you sign in to staff and administrator tools.</p>' +
+            '<ul class="trusted-browsers">' + trusted.map(row => "<li><div><strong>" + esc(row.label) + "</strong>" +
+              (here.has(row.token_hash) ? " (this browser)" : "") + '<br><span class="muted">Trusted ' +
+              esc(longDate.format(row.created_at)) + (row.last_used_at ? " · last used " + esc(longDate.format(row.last_used_at)) : "") +
+              " · until " + esc(longDate.format(row.expires)) + "</span></div>" +
+              post(trustedBrowsersPath, session.csrf, hidden("browser", row.ref) +
+                '<button aria-label="Remove ' + esc(row.label) + '">Remove</button>') + "</li>").join("") + "</ul>"
+          : '<p class="muted">None. When you enter a code to sign in, you can tick “Trust this browser” so that browser doesn’t ask again for 30 days.</p>') +
+          "</div>" : "";
         return page(
           "Your Onesa, all in one place",
           '<div class="account-summary"><div class="actions"><strong><!--email_off-->' +
@@ -1596,9 +1666,10 @@ export function createApp(store, env, client = authClient(env)) {
                   '<div class="security-item"><h3>Backup codes</h3>' + (backupLeft
                     ? '<p class="muted">' + backupLeft + " unused. Each one signs you in once if you don’t have your phone.</p>"
                     : '<p class="muted">Create backup codes so you can still sign in if you lose your phone.</p>') +
-                  '<p><a class="text-action" href="' + backupCodesPath + '">' + (backupLeft ? "Create new backup codes" : "Create backup codes") + "</a></p>"
+                  '<p><a class="text-action" href="' + backupCodesPath + '">' + (backupLeft ? "Create new backup codes" : "Create backup codes") + "</a></p>" +
+                  "</div>" + trustedItem
                 : "<p>" + pill("none", "Not set up") + '</p><p class="muted">Staff and administrators need one to sign in.</p>' +
-                  '<p><a class="text-action" href="' + factorLink + '">Set up an authenticator app</a></p>') + "</div>"
+                  '<p><a class="text-action" href="' + factorLink + '">Set up an authenticator app</a></p></div>')
               : '<p><a class="text-action" href="' + factorLink + '">Set up or verify a second factor</a></p>') +
             '<div class="security-item"><h3>Password</h3>' + (env.connection
               ? '<p class="muted">We’ll email you a link to choose a new password.</p>' + post(
@@ -1607,6 +1678,10 @@ export function createApp(store, env, client = authClient(env)) {
                   "<button>Email me a reset link</button>",
                 )
               : '<p class="muted">Use “Forgot password” on the sign-in screen to choose a new password.</p>') + "</div>" +
+            '<div class="security-item"><h3>Sign out everywhere</h3>' +
+            '<p class="muted">Signs you out of your Onesa account on every browser and removes every trusted browser, ' +
+            "so your next staff sign-in asks for a code. Apps already open stay signed in until their own session ends.</p>" +
+            post(signOutEverywherePath, session.csrf, "<button>Sign out everywhere</button>") + "</div>" +
             '</section><section class="account-panel" aria-labelledby="account-closure"><div class="panel-head">' + tileIcon("leave") + '<h2 id="account-closure">Delete your account</h2></div>' +
             '<p class="muted">This ends your access to every Onesa app. You confirm it’s you first, and we finish within 30 days.</p>' +
             '<p><a class="text-action" href="' + deletionPath + '">Delete your account</a></p>' +
@@ -1728,6 +1803,26 @@ export function createApp(store, env, client = authClient(env)) {
           "Check your inbox",
           "Use the password reset message to choose a new password.",
         );
+      }
+      if (p === trustedBrowsersPath && authenticator) {
+        if (form.getAll("browser").length !== 1) return redirect("/account#trusted-browsers");
+        const removed = authenticator.removeTrustedBrowser(session.id, form.get("browser"));
+        const kept = trustedBrowserTokens(readCookie(req, "trusted-browser")).filter(token => digest(token) !== removed);
+        return redirect("/account#trusted-browsers",
+          removed && kept.length !== trustedBrowserTokens(readCookie(req, "trusted-browser")).length ? [trustedBrowserCookie(kept)] : []);
+      }
+      if (p === signOutEverywherePath) {
+        // Every Onesa account session of this person ends, every remembered
+        // code and trusted browser is forgotten, then this browser signs out.
+        store.atomic(() => {
+          const sessions = store.run("DELETE FROM sessions WHERE id=?", session.id).changes;
+          store.run("DELETE FROM staff_factor_sessions WHERE id=?", session.id);
+          const browsers = store.run("DELETE FROM trusted_browsers WHERE id=?", session.id).changes;
+          store.audit(session.id, "signed-out-everywhere", session.id, { sessions, trustedBrowsers: browsers });
+        });
+        const response = signOut(req, session.hash);
+        response.headers.append("set-cookie", trustedBrowserCookie([]));
+        return response;
       }
       if (p === "/logout") return signOut(req, session.hash);
     }
