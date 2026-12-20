@@ -1844,7 +1844,7 @@ test("product administrators verify with Identity's authenticator; other roles c
   const cookies = { cookie: begun.headers.getSetCookie()[0].split(";")[0], origin: env.origin };
   const html = await (await call(step, "GET", undefined, cookies)).text();
   assert.match(html, /<title>Set up your authenticator for Onesa Drone<\/title>/);
-  assert.match(html, /Verify and continue to Onesa Drone/);
+  assert.match(html, /<button class="primary">Verify and continue<\/button>/);
   assert.doesNotMatch(html, /PasoFi/);
   const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7 ]+)</)[1].replaceAll(" ", "");
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";

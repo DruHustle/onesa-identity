@@ -324,17 +324,20 @@ function freshFactorRequested(event) {
 }
 // A trusted browser may complete only an ordinary sign-in. Any step-up (forced
 // re-authentication, max_age=0, or an ACR) asks for a code. Company Portal
-// sends the multi-factor ACR on every sign-in, so for Portal that ACR alone
-// is its ordinary sign-in; Portal's step-up adds prompt=login and max_age=0.
+// and PasoFi Staff send the multi-factor ACR on every sign-in, so for them
+// that ACR alone is the ordinary sign-in. PasoFi Staff also always asks for a
+// password from the last five minutes (max_age=300). Their step-ups add
+// prompt=login and max_age=0.
 function trustableSignIn(event, product) {
   const transaction = event.transaction || {};
   const query = event.request?.query || {};
   const words = value => Array.isArray(value) ? value : String(value || "").split(/\s+/).filter(Boolean);
   const acr = words(transaction.acr_values);
+  const ordinaryMaxAge = query.max_age === undefined || product === "pasofi" && query.max_age === "300";
   if (transaction.protocol !== "oidc-basic-profile" ||
-      [...words(transaction.prompt), ...words(query.prompt)].includes("login") ||
-      query.max_age !== undefined) return false;
-  return acr.length === 0 || product === "portal" && acr.length === 1 && acr[0] === farmerMfaAcr;
+      [...words(transaction.prompt), ...words(query.prompt)].includes("login") || !ordinaryMaxAge) return false;
+  return acr.length === 0 ||
+    (product === "portal" || product === "pasofi") && acr.length === 1 && acr[0] === farmerMfaAcr;
 }
 // When the password last changed in Auth0; trust from before then ends.
 function passwordChangedAt(event) {
@@ -603,7 +606,7 @@ async function applyPolicy(event, api, continuing = false) {
       });
       // Identity decides whether the browser is trusted; the Action only says
       // that this is an ordinary sign-in and when the password last changed.
-      if (decision.platform_administrator !== true && trustableSignIn(event, decision.product)) body.trust = "sign-in";
+      if (trustableSignIn(event, decision.product)) body.trust = "sign-in";
       body.passwordChangedAt = passwordChangedAt(event);
     }
     try {

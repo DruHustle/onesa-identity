@@ -156,7 +156,7 @@ test("a ticked box trusts this browser for 30 days with a hashed, bound, HttpOnl
   assert.equal(await f.skipsCode("__Host-onesa-trusted-browser=" + "A".repeat(43)), false);
 });
 
-test("an unticked box, a backup code, a step-up, a platform administrator and PasoFi staff never use trust", async t => {
+test("an unticked box, a backup code, a step-up and PasoFi agents never use trust; administrators may", async t => {
   const f = await fixture(t);
   // Unticked: no cookie, no record.
   const plain = await f.challenge();
@@ -182,18 +182,32 @@ test("an unticked box, a backup code, a step-up, a platform administrator and Pa
   const forged = await f.challenge({ trust: "yes", trusted });
   assert.match(forged.html, /name="code"/);
 
-  // A platform administrator verifies at every sign-in.
+  // A platform administrator may trust a browser too.
   f.store.run("INSERT INTO grants VALUES(?,?,'administrator','active')", f.account.id, platformGrant);
   const platform = await f.challenge({ trusted, values: { audience: "https://api.platform.onesa.test", clientId: "drone-web" } });
-  assert.match(platform.html, /name="code"/);
-  assert.doesNotMatch(platform.html, /Trust this browser/);
+  assert.match(platform.html, /You trusted this browser, so you don’t need a code/);
 
-  // PasoFi staff sign in on shared site computers: no trust.
-  const staff = await f.challenge({ trusted, values: { audience: pasofi, clientId: "pasofi-web" } });
-  assert.match(staff.html, /name="code"/);
-  assert.doesNotMatch(staff.html, /Trust this browser/);
+  // Someone with no PasoFi administrator role is never offered trust there.
+  const outsider = await f.challenge({ trusted, values: { audience: pasofi, clientId: "pasofi-web" } });
+  assert.match(outsider.html, /name="code"/);
+  assert.doesNotMatch(outsider.html, /Trust this browser/);
+  // A PasoFi administrator is offered the box and skips the code once trusted.
+  f.store.run("INSERT INTO grants VALUES(?,?,'administrator','active')", f.account.id, "pasofi");
+  const admin = await f.challenge({ trusted, values: { audience: pasofi, clientId: "pasofi-web" } });
+  assert.match(admin.html, /You trusted this browser, so you don’t need a code/);
+  const offered = await f.challenge({ values: { audience: pasofi, clientId: "pasofi-web" } });
+  assert.match(offered.html, /name="trustBrowser"/);
+  assert.match(offered.html, /Don’t tick this on a shared computer/);
+  // PasoFi agents sign in on shared site computers: the role change ends the
+  // trust, and an agent is never offered the box or let through by a cookie.
+  f.store.run("UPDATE grants SET role='agent' WHERE id=? AND product='pasofi'", f.account.id);
+  assert.equal(f.store.one("SELECT count(*) AS n FROM trusted_browsers").n, 0);
+  const again = await f.trustThisBrowser();
+  const agent = await f.challenge({ trusted: again, values: { audience: pasofi, clientId: "pasofi-web" } });
+  assert.match(agent.html, /name="code"/);
+  assert.doesNotMatch(agent.html, /Trust this browser|You trusted this browser/);
   // The Portal sign-in in that browser still skips the code.
-  assert.equal(await f.skipsCode(trusted), true);
+  assert.equal(await f.skipsCode(again), true);
 });
 
 test("trust ends after 30 days and is bound to this account and its current authenticator", async t => {
@@ -385,11 +399,15 @@ test("the Action marks only ordinary sign-ins as trustable and passes the passwo
     assert.equal(f.redirects.length, 1);
     return started;
   };
-  // Ordinary sign-ins: no ACR, or Portal's own multi-factor ACR.
+  // Ordinary sign-ins: no ACR, Portal's own multi-factor ACR, or PasoFi Staff's
+  // multi-factor ACR with its usual five-minute password (max_age=300).
+  // Identity decides who may trust (on PasoFi, administrators only).
   assert.equal((await run({ product: "internal-documents" })).trust, "sign-in");
   assert.equal((await run({ product: "factory" })).trust, "sign-in");
   assert.equal((await run({ product: "portal", acr: [mfa] })).trust, "sign-in");
-  // Step-ups and platform administrators: no trust.
+  assert.equal((await run({ product: "portal", acr: [mfa], platform: true })).trust, "sign-in");
+  assert.equal((await run({ product: "pasofi", acr: [mfa], query: { max_age: "300" } })).trust, "sign-in");
+  // Step-ups: no trust.
   for (const options of [
     { product: "portal", acr: [mfa, operation], prompt: ["login"], query: { max_age: "0" } },
     { product: "portal", acr: [mfa], prompt: ["login"] },
@@ -398,7 +416,11 @@ test("the Action marks only ordinary sign-ins as trustable and passes the passwo
     { product: "internal-documents", query: { prompt: "login" } },
     { product: "mobile", acr: [mfa], query: { max_age: "300" } },
     { product: "internal-documents", query: { max_age: "0" } },
-    { product: "portal", acr: [mfa], platform: true },
+    { product: "portal", acr: [mfa], query: { max_age: "300" } },
+    { product: "pasofi", acr: [mfa], prompt: ["login"], query: { max_age: "0" } },
+    { product: "pasofi", acr: [mfa], query: { max_age: "0" } },
+    { product: "pasofi", acr: [mfa], query: { max_age: "3600" } },
+    { product: "pasofi", acr: [mfa, operation], query: { max_age: "300" } },
   ]) assert.equal((await run(options)).trust, undefined, JSON.stringify(options));
   // Auth0's last_password_reset reaches Identity as milliseconds.
   const changed = "2026-12-10T08:15:30.000Z";
