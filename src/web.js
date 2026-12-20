@@ -271,7 +271,8 @@ const page = (title, body, status = 200, wide = false, administration = false, r
       .setup-key { display: inline-block; padding: .4rem .6rem; border-radius: 8px; background: var(--soft); border: 1px solid var(--line); font-size: 1.0625rem; letter-spacing: .06em; word-spacing: .25em; user-select: all; }
       @media (hover: hover) and (pointer: fine) { .setup-options { flex-direction: column-reverse; } }
       .help { margin-top: 1.25rem; }
-      .help > summary { cursor: pointer; color: var(--link); }
+      .help + .help { margin-top: 0; }
+      .help > summary { cursor: pointer; color: var(--link); font-size: .875rem; }
       .fallback { visibility: hidden; animation: reveal-fallback 0s 10s forwards; }
       @keyframes reveal-fallback { to { visibility: visible; } }
     
@@ -915,11 +916,11 @@ export function createApp(store, env, client = authClient(env)) {
         if (Number.isSafeInteger(passwordChangedAt) && passwordChangedAt > 0 && passwordChangedAt <= now + 300000)
           authenticator.forgetTrustBefore(actor.id, passwordChangedAt);
         // The Action marks an ordinary sign-in; a step-up never is one. A
-        // trusted browser never stands in for a platform administrator's
-        // code, a Farmer sensitive action, or PasoFi staff, who sign in on
-        // shared site computers.
-        context.trust = trust === "sign-in" && !farmerFactor && resource.product !== "pasofi" &&
-          currentProductDecision(actor, resource)?.platform_administrator !== true;
+        // trusted browser never stands in for a Farmer sensitive action. On
+        // PasoFi only an administrator may trust a browser: agents and
+        // support staff sign in on shared site computers.
+        context.trust = trust === "sign-in" && !farmerFactor && (resource.product !== "pasofi" ||
+          currentProductDecision(actor, resource)?.roles?.includes("administrator") === true);
         return Response.json({ ticket: authenticator.startPasoFi(actor.id, clientId, audience, now, continuation, allowEnrollment, context) });
       }
       if ((receipt !== undefined && (typeof receipt !== "string" || !/^[\w-]{43}$/.test(receipt))) ||
@@ -1044,7 +1045,7 @@ export function createApp(store, env, client = authClient(env)) {
               '<span>Trust this browser for 30 days</span></label>' +
               '<p class="muted trust-browser-hint">You won’t need a code to sign in here. Don’t tick this on a shared computer.</p>'
             : "") +
-          '<button class="primary">Verify and continue to ' + esc(isPasoFi ? "PasoFi" : productName) + '</button>') + '</div>' +
+          '<button class="primary">Verify and continue</button>') + '</div>' +
         (flow.setupKey ? "" : backupEntry(formPath, flow.csrf, "Verify backup code") + lostAuthenticator()), feedback ? 400 : 200);
     }
     if (p === "/internal/signup-entry" && method === "POST") {
