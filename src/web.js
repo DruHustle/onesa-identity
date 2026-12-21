@@ -308,6 +308,8 @@ const deletionPath = "/account/delete";
 const backupCodesPath = "/account/backup-codes";
 const replaceAuthenticatorPath = "/account/authenticator/replace";
 const trustedBrowsersPath = "/account/trusted-browsers/remove";
+// PasoFi staff roles that may trust a browser after an ordinary sign-in.
+const pasofiTrustRoles = new Set(["administrator", "agent", "support"]);
 const signOutEverywherePath = "/account/sign-out-everywhere";
 const nextStep = (href, label) => '<p class="next"><a class="primary" href="' + esc(href) + '">' + esc(label) + "</a></p>";
 const stepExpired = (status = 400, pasoFiStaff = false) => page("Sign-in took too long", pasoFiStaff
@@ -917,10 +919,11 @@ export function createApp(store, env, client = authClient(env)) {
           authenticator.forgetTrustBefore(actor.id, passwordChangedAt);
         // The Action marks an ordinary sign-in; a step-up never is one. A
         // trusted browser never stands in for a Farmer sensitive action. On
-        // PasoFi only an administrator may trust a browser: agents and
-        // support staff sign in on shared site computers.
+        // PasoFi every staff role may trust a browser (the owner asked for
+        // it on agent sign-in too); the box starts unticked and warns against
+        // shared computers. Someone with no PasoFi staff role is never offered it.
         context.trust = trust === "sign-in" && !farmerFactor && (resource.product !== "pasofi" ||
-          currentProductDecision(actor, resource)?.roles?.includes("administrator") === true);
+          (currentProductDecision(actor, resource)?.roles ?? []).some(role => pasofiTrustRoles.has(role)));
         return Response.json({ ticket: authenticator.startPasoFi(actor.id, clientId, audience, now, continuation, allowEnrollment, context) });
       }
       if ((receipt !== undefined && (typeof receipt !== "string" || !/^[\w-]{43}$/.test(receipt))) ||
