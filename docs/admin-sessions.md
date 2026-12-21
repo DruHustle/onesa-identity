@@ -38,14 +38,16 @@ that moment, so the token's `mfa_time` is the time of the trusted check. One
 cookie can hold the tokens of up to four accounts used in the same browser.
 
 **Who may trust a browser:** anyone whose sign-in needs the code, platform
-administrators included. On PasoFi only an administrator may: PasoFi agents
-and support staff sign in on shared site computers, so they never see the box.
+administrators included. On PasoFi every staff role may (administrator, agent
+and support; the owner asked for it on agent sign-in on 21 Dec 2026). Agents
+often sign in on shared site computers, so the box stays unticked and its hint
+says not to tick it there. Someone with no PasoFi staff role never sees it.
 
 **Never trusted:** step-ups (`prompt=login`, `max_age=0` or any other
 `max_age`, any ACR except the plain multi-factor ACR that Company Portal and
 PasoFi Staff send on every sign-in; PasoFi Staff's `max_age=300` is its
-ordinary sign-in), Portal operation and Farmer sensitive-action checks, PasoFi
-agents and support staff, a first authenticator setup and a backup code.
+ordinary sign-in), Portal operation and Farmer sensitive-action checks, a
+first authenticator setup and a backup code.
 Account's own checks (replacing the authenticator, backup codes, deleting the
 account, the administrator console and its approvals) use their own code page
 and never look at the cookie.

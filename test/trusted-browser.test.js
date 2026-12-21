@@ -156,7 +156,7 @@ test("a ticked box trusts this browser for 30 days with a hashed, bound, HttpOnl
   assert.equal(await f.skipsCode("__Host-onesa-trusted-browser=" + "A".repeat(43)), false);
 });
 
-test("an unticked box, a backup code, a step-up and PasoFi agents never use trust; administrators may", async t => {
+test("an unticked box, a backup code and a step-up never use trust; PasoFi staff may trust a browser", async t => {
   const f = await fixture(t);
   // Unticked: no cookie, no record.
   const plain = await f.challenge();
@@ -198,16 +198,25 @@ test("an unticked box, a backup code, a step-up and PasoFi agents never use trus
   const offered = await f.challenge({ values: { audience: pasofi, clientId: "pasofi-web" } });
   assert.match(offered.html, /name="trustBrowser"/);
   assert.match(offered.html, /Don’t tick this on a shared computer/);
-  // PasoFi agents sign in on shared site computers: the role change ends the
-  // trust, and an agent is never offered the box or let through by a cookie.
+  // A role change still ends the trust. An agent is then offered the same
+  // unticked box with the shared-computer warning, and a browser the agent
+  // trusts skips the code on PasoFi.
   f.store.run("UPDATE grants SET role='agent' WHERE id=? AND product='pasofi'", f.account.id);
   assert.equal(f.store.one("SELECT count(*) AS n FROM trusted_browsers").n, 0);
   const again = await f.trustThisBrowser();
+  const agentOffered = await f.challenge({ values: { audience: pasofi, clientId: "pasofi-web" } });
+  assert.match(agentOffered.html, /<input type="checkbox" name="trustBrowser" value="yes"><span>Trust this browser for 30 days<\/span>/);
+  assert.doesNotMatch(agentOffered.html, /name="trustBrowser" value="yes" checked/);
+  assert.match(agentOffered.html, /Don’t tick this on a shared computer/);
   const agent = await f.challenge({ trusted: again, values: { audience: pasofi, clientId: "pasofi-web" } });
-  assert.match(agent.html, /name="code"/);
-  assert.doesNotMatch(agent.html, /Trust this browser|You trusted this browser/);
+  assert.match(agent.html, /You trusted this browser, so you don’t need a code/);
   // The Portal sign-in in that browser still skips the code.
   assert.equal(await f.skipsCode(again), true);
+  // Support staff are offered it too; moving to that role ends the agent's trust.
+  f.store.run("UPDATE grants SET role='support' WHERE id=? AND product='pasofi'", f.account.id);
+  assert.equal(f.store.one("SELECT count(*) AS n FROM trusted_browsers").n, 0);
+  const support = await f.challenge({ values: { audience: pasofi, clientId: "pasofi-web" } });
+  assert.match(support.html, /name="trustBrowser"/);
 });
 
 test("trust ends after 30 days and is bound to this account and its current authenticator", async t => {
