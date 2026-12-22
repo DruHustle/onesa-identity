@@ -5,9 +5,9 @@
 - A product's "Delete account" link (`/account/closure`) opens that page, or goes straight into the flow when the person is already signed in.
 - The flow is `/account/delete`:
   1. The person confirms it's them:
-     - People with an authenticator enter a code.
+     - People with an authenticator enter a code. A recent password doesn't replace it.
      - Everyone else enters their password again, through `/confirm-sign-in` (Auth0 `prompt=login`, `max_age=0`). The password must have been entered during that flow; the confirmation lasts 5 minutes.
-  2. One confirmation lists the apps that lose access.
+  2. One confirmation lists the apps that lose access, including requests still waiting and administrator or staff access.
   3. The done page shows a reference (`DEL-XXXX-XXXX`) and the date 30 days later by which the deletion must be finished.
 - From that moment, access is suspended, every grant is revoked and all sessions end.
 
@@ -64,7 +64,8 @@ When mail is on, Identity sends two emails:
 Emails go through Resend's HTTP API (free plan) from the `mail.onesa.eu` domain, which Company Portal already verified. Identity uses its own Resend key, so either service's key can be revoked on its own.
 - Each email waits in `mail_outbox` until Resend accepts it.
 - Retries run after 1 min, 5 min, 30 min, 2 h and 6 h, with Resend's Idempotency-Key so a retry can't send twice.
-- A refusal (4xx) is recorded as `mail-failed` and dropped. A sent email is recorded as `mail-sent` with Resend's receipt id, never with the address.
+- A rejected key (401 or 403), a timeout (408), a request still running (409) or a rate limit (429) is retried like an outage, so replacing the Resend key doesn't lose email.
+- Any other refusal (4xx) is recorded as `mail-failed` and dropped. A sent email is recorded as `mail-sent` with Resend's receipt id, never with the address.
 
 Mail is off until these are set (see `scripts/identity-mail-setup.sh`):
 `IDENTITY_MAIL_PROVIDER=resend`, `RESEND_API_KEY_FILE`, `IDENTITY_MAIL_FROM` (for example `Onesa <account@mail.onesa.eu>`) and `IDENTITY_MAIL_REPLY_TO=info@onesa.eu`.

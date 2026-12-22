@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { digest, openStore, products, registrations, uuid } from "../src/store.js";
+import { digest, knownGrant, openStore, products, registrations, uuid } from "../src/store.js";
 import { applySnapshot } from "./reconcile.js";
 
 function requireState(value, message) {
@@ -124,6 +124,8 @@ export function prepareLegacyRollback(
       ].every((id) => ids.has(id)),
       "Missing baseline account, journal target or credential owner",
     );
+    const hasDeletions = Boolean(db.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='account_deletion_requests'").get());
     const emails = new Set();
     const issues = [];
     const rows = all.map((account) => {
@@ -152,6 +154,10 @@ export function prepareLegacyRollback(
       for (const [tier, state] of registrations(db, id)) {
         if (state === "active" || state === "pending") report("review-shared-registration/" + tier + "/" + state);
       }
+      // The legacy Portal has no deletion queue. Name each open request so an
+      // operator carries it on; the account itself stays disabled.
+      if (hasDeletions && db.prepare("SELECT 1 FROM account_deletion_requests WHERE id=? AND status='requested'").get(id))
+        report("account-deletion-in-progress");
       const linked = links.some(
         (link) => link.issuer === issuer && link.subject && link.evidence,
       );
@@ -167,8 +173,7 @@ export function prepareLegacyRollback(
       requireState(
         grants.every(
           (g) =>
-            Object.hasOwn(products, g.product) &&
-            products[g.product].includes(g.role) &&
+            knownGrant(g) &&
             ["pending", "active", "revoked", "rejected"].includes(g.status),
         ),
         "Invalid grant for " + id,

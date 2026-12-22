@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { openStore, products, configurableAdminRoles, digest, uuid } from "../src/store.js";
+import { openStore, products, configurableAdminRoles, digest, knownGrant, uuid } from "../src/store.js";
 
 const check = (ok, msg) => {
   if (!ok) throw Error(msg);
@@ -396,6 +396,54 @@ function verifyRecoveredLinks(store, changed) {
     "Recovery target has divergent provider links",
   );
 }
+// Account deletion requests and their steps, as version 3 exports carry them.
+const deletionState = (store, id) => ({
+  request: store.one("SELECT id,requested_at,status,reference,method,completed_at FROM account_deletion_requests WHERE id=?", id) ?? null,
+  steps: store.all("SELECT id,target,status,receipt,updated_at FROM account_deletion_outbox WHERE id=? ORDER BY target", id),
+});
+// A deletion someone asked for must never disappear in a recovery. Version 3
+// exports carry every request; an older export can't, so it is refused when its
+// journal shows one, and accepted when there is nothing to lose.
+function verifyDeletions(store, bundle) {
+  const requested = new Set(bundle.events
+    .filter((event) => event.action === "request-account-deletion").map((event) => event.target));
+  if (bundle.version === 2) {
+    check(!requested.size,
+      "This older export leaves out " + requested.size + " account deletion request(s) recorded in its journal; " +
+        "export the delta again from the frozen source with the current release");
+    return;
+  }
+  for (const { account, deletion } of bundle.changed) {
+    const { request, steps } = deletion ?? {};
+    check(deletion && Array.isArray(steps) && (request !== null || !steps.length) &&
+      (request !== null || !requested.has(account.id)),
+    "Recovery export is missing an account deletion request");
+    if (!request) continue;
+    check(
+      request.id === account.id && Number.isSafeInteger(request.requested_at) &&
+        ["requested", "reconciled"].includes(request.status) && account.status !== "active" &&
+        [request.reference, request.method].every((value) => value === null || typeof value === "string") &&
+        (request.completed_at === null || request.status === "reconciled" && Number.isSafeInteger(request.completed_at)) &&
+        steps.length > 0 && new Set(steps.map((step) => step.target)).size === steps.length &&
+        steps.every((step) => step.id === account.id && store.deletionTargets.includes(step.target) &&
+          ["pending", "completed", "failed"].includes(step.status) && Number.isSafeInteger(step.updated_at) &&
+          (step.receipt === null || typeof step.receipt === "string")) &&
+        (request.status !== "reconciled" || steps.every((step) => step.status === "completed")),
+      "Invalid recovered account deletion request",
+    );
+  }
+}
+// Requests always follow the cutover, so one the export doesn't name is drift.
+function verifyRecoveredDeletions(store, bundle) {
+  const named = new Map(bundle.changed.map((row) => [row.account.id, row.deletion]));
+  check(
+    store.all("SELECT id FROM account_deletion_requests UNION SELECT id FROM account_deletion_outbox")
+      .every(({ id }) => named.get(id)?.request) &&
+      [...named].every(([id, deletion]) => !deletion ||
+        JSON.stringify(canonical(deletionState(store, id))) === JSON.stringify(canonical(deletion))),
+    "Recovery target has divergent account deletion requests",
+  );
+}
 // Bring a separately restored baseline forward to a frozen cutover watermark.
 export function replayDelta(store, bundle) {
   return store.atomic(() => {
@@ -422,9 +470,10 @@ export function replayDelta(store, bundle) {
       JSON.stringify(expected) === JSON.stringify(actual),
       "Incomplete changed-account state",
     );
-    check(bundle.version === 2 && typeof bundle.audit_base_hash === "string",
+    check([2, 3].includes(bundle.version) && typeof bundle.audit_base_hash === "string",
       "Unsupported or incomplete recovery audit bundle");
     store.verifyAuditEvents(bundle.events, bundle.audit_base_hash);
+    verifyDeletions(store, bundle);
     const existing = store.all(
       "SELECT * FROM audit WHERE seq>? ORDER BY seq",
       source.watermark,
@@ -473,6 +522,7 @@ export function replayDelta(store, bundle) {
         check(JSON.stringify(administrators) === JSON.stringify(expectedAdministrators),
           "Recovery target has divergent product administrators");
       }
+      verifyRecoveredDeletions(store, bundle);
       clearResolvedProofs(store);
       store.run("DELETE FROM sessions");
       store.run("DELETE FROM invites");
@@ -499,6 +549,10 @@ export function replayDelta(store, bundle) {
         a.status,
         a.revision,
       );
+      // A finished deletion removed the person's sign-in links. Only then may
+      // a link in the restored baseline go; any other difference stops below.
+      if (x.deletion?.request?.status === "reconciled")
+        store.run("DELETE FROM links WHERE id=?", a.id);
       for (const l of x.links) {
         check(l.id === a.id, "Invalid account link");
         const prior = store.lookup(l.issuer, l.subject);
@@ -516,8 +570,7 @@ export function replayDelta(store, bundle) {
       for (const g of x.grants) {
         check(
           g.id === a.id &&
-            Object.hasOwn(products, g.product) &&
-            products[g.product].includes(g.role),
+            knownGrant(g),
           "Invalid recovered grant",
         );
         store.run(
@@ -533,7 +586,7 @@ export function replayDelta(store, bundle) {
         check(
           administrator.id === a.id &&
             Object.hasOwn(products, administrator.product) &&
-            administrator.status === "active",
+            ["active", "revoked"].includes(administrator.status),
           "Invalid recovered product administrator",
         );
         store.run(
@@ -544,7 +597,19 @@ export function replayDelta(store, bundle) {
           administrator.revision,
         );
       }
+      if (x.deletion?.request) {
+        const { request, steps } = x.deletion;
+        store.run(`INSERT INTO account_deletion_requests(id,requested_at,status,reference,method,completed_at) VALUES(?,?,?,?,?,?)
+          ON CONFLICT(id) DO UPDATE SET requested_at=excluded.requested_at,status=excluded.status,
+            reference=excluded.reference,method=excluded.method,completed_at=excluded.completed_at`,
+        a.id, request.requested_at, request.status, request.reference, request.method, request.completed_at);
+        store.run("DELETE FROM account_deletion_outbox WHERE id=?", a.id);
+        for (const step of steps)
+          store.run("INSERT INTO account_deletion_outbox(id,target,status,receipt,updated_at) VALUES(?,?,?,?,?)",
+            a.id, step.target, step.status, step.receipt, step.updated_at);
+      }
     }
+    verifyRecoveredDeletions(store, bundle);
     // Initial replay must also detect extra or altered provider links left
     // behind by a restored database. Never keep unverified login ownership.
     for (const x of bundle.changed) verifyRecoveredLinks(store, x);
@@ -580,9 +645,10 @@ export function rollbackDelta(store, key) {
       links: store.all("SELECT * FROM links WHERE id=?", id),
       grants: store.all("SELECT * FROM grants WHERE id=?", id),
       product_administrators: store.all("SELECT * FROM product_administrators WHERE id=?", id),
+      deletion: deletionState(store, id),
     }));
     return {
-      version: 2,
+      version: 3,
       snapshot: key,
       fingerprint: source.digest,
       watermark: source.watermark,

@@ -50,6 +50,10 @@ export const internalProducts = new Set(["portal", "internal-documents", "engine
 // is a future Mobile product. Every token still names exactly one product.
 export const audienceGroups = [internalProducts, new Set(["pasofi", "mobile"])];
 export const platformGrant = "platform";
+// Every role a stored grant can name: a product's own roles, or the platform
+// administrator role, which spans products and so isn't listed in `products`.
+export const knownGrant = ({ product, role }) => product === platformGrant ? role === "administrator"
+  : Object.hasOwn(products, product) && products[product].includes(role);
 
 // The immutable account journal is already backed up and replayed with each stable identity.
 // A later decision replaces that tier's earlier state. A declined or removed request cannot
@@ -254,6 +258,9 @@ export function openStore(path, { existingOnly = false } = {}) {
       if (!columns.has(column)) db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN " + column + " TEXT");
     if (!columns.has("trust_eligible"))
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN trust_eligible INTEGER NOT NULL DEFAULT 0");
+    // Set only on a flow started to replace an authenticator, after a fresh code.
+    if (!all("PRAGMA table_info(account_authenticator_flows)").some(row => row.name === "replacement"))
+      db.exec("ALTER TABLE account_authenticator_flows ADD COLUMN replacement INTEGER NOT NULL DEFAULT 0");
     const deletion = new Set(all("PRAGMA table_info(account_deletion_requests)").map(row => row.name));
     for (const column of ["reference", "method"])
       if (!deletion.has(column)) db.exec("ALTER TABLE account_deletion_requests ADD COLUMN " + column + " TEXT");
@@ -903,6 +910,10 @@ export function openStore(path, { existingOnly = false } = {}) {
           (review || operation.kind === "product-administrator") && operation.product === scopeProduct,
           "Product administrators may only manage their own administrator list",
         );
+        // Only the stored role opens Identity administration, so an entry in this
+        // list would show someone as an administrator without the access.
+        check(scopeProduct !== "identity" || operation.status !== "active",
+          "Give Identity administrator access from the person's account, under Manage product access");
         check(actor !== id, "Ask another product administrator to change your own access");
         check(one("SELECT 1 FROM links WHERE id=? LIMIT 1", id), "A verified account is required");
         const request = productAdministratorRequests(db, id).get(scopeProduct);
@@ -1027,6 +1038,21 @@ export function openStore(path, { existingOnly = false } = {}) {
           operation.role,
           operation.status,
         );
+        // Taking the administrator role away here also ends the assignment made
+        // through the product's own administrator list. Otherwise that separate
+        // record would keep the person an administrator.
+        if (operation.status === "revoked" || !["administrator", "owner"].includes(operation.role)) {
+          const ended = run(
+            "UPDATE product_administrators SET status='revoked',revision=revision+1 WHERE id=? AND product=? AND status='active'",
+            id, operation.product,
+          ).changes;
+          const approved = productAdministratorRequests(db, id).get(operation.product) === "active";
+          if (approved)
+            audit(actor, "product-administrator-request", id, { product: operation.product, status: "revoked" });
+          if (ended) audit(actor, "administrator-revoke", id, {
+            product: operation.product, role: "administrator", status: "revoked",
+          });
+        }
       } else throw new Rejected("Unknown operation");
       run("UPDATE accounts SET revision=revision+1 WHERE id=?", id);
       audit(actor, operation.kind, id, operation);

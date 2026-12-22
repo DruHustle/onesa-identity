@@ -52,7 +52,9 @@ async function needsSharedMfa(event, customerEntry) {
   const response = await fetch(POLICY_URL, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(3500),
     headers: { authorization: "Bearer " + POLICY_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ subject: event.user.user_id, audience: audience.audience, client: event.client.client_id }),
+    body: JSON.stringify({ subject: event.user.user_id, audience: audience.audience, client: event.client.client_id,
+      // Selects the product on a shared API audience, exactly as post-login.cjs does.
+      redirectUri: typeof event.transaction?.redirect_uri === "string" ? event.transaction.redirect_uri : undefined }),
   });
   if (!response.ok) {
     if (audience.infrastructure) throw Error("Infrastructure authorization refused");

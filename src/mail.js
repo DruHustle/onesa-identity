@@ -6,6 +6,9 @@ import { randomUUID } from "node:crypto";
 // removed once sent or given up. Resend's Idempotency-Key makes a retry after
 // a lost answer safe.
 const retryAfter = [60000, 300000, 1800000, 7200000, 21600000];
+// Refusals that can clear without changing the email: a rejected or rotated
+// API key, a timeout, an idempotent request still running, or a rate limit.
+const temporaryRefusals = new Set([401, 403, 408, 409, 429]);
 
 export function createMailer(store, { apiKey, from, replyTo, endpoint = "https://api.resend.com/emails" }) {
   let running = false;
@@ -46,7 +49,7 @@ export function createMailer(store, { apiKey, from, replyTo, endpoint = "https:/
                 kind: mail.kind, ...(typeof receipt === "string" && /^[\w-]{1,64}$/.test(receipt) ? { receipt } : {}),
               });
               sent++;
-            } else if ((status >= 400 && status < 500 && status !== 429) || mail.attempts >= retryAfter.length) {
+            } else if ((status >= 400 && status < 500 && !temporaryRefusals.has(status)) || mail.attempts >= retryAfter.length) {
               store.run("DELETE FROM mail_outbox WHERE id=?", mail.id);
               store.audit("mail", "mail-failed", mail.account_id, { kind: mail.kind, status });
             } else {

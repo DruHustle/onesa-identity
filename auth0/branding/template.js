@@ -43,8 +43,8 @@ export const contrast = (a, b) => {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 };
 // Auth0 also paints the focused field's floating label in the focus colour,
-// so it must read as text on the form (4.5:1). An app's focus ring colour
-// (Farmer's yellow) can fail that; then the link or accent colour is used.
+// so it must read as text on the form (4.5:1). A focus ring only needs
+// 3:1, so its colour can fail that; then the link or accent colour is used.
 export function loginFocus(b) {
   return [b.focus, b.link, b.accent].find((colour) => contrast(colour, b.surface) >= 4.5) ?? b.link;
 }
