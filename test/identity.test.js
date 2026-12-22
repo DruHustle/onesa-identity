@@ -241,7 +241,7 @@ test("internal staff tools can share one audience, selected by the exact registe
   const bound = await call("/account/pasofi-authenticator?ticket=" + ticket + "&state=" + state);
   const cookies = { cookie: bound.headers.getSetCookie()[0].split(";")[0], origin: env.origin };
   assert.match(await (await call("/account/pasofi-authenticator", "GET", undefined, cookies)).text(),
-    /<title>Set up your authenticator for Internal Documents<\/title>/);
+    /<title>Set up your authenticator for Internal Documents · Onesa Account<\/title>/);
   store.change(admin.id, actor.id, revision(), { kind: "grant", product: "internal-documents", role: "editor", status: "revoked" });
   assert.equal((await service("start", {})).status, 403);
   assert.equal((await service("start", { redirectUri: portalCallback })).status, 200);
@@ -897,8 +897,8 @@ test("infrastructure signup resumes after verified email and requests only pendi
   assert.equal((await visit(resumePath)).headers.get("location"), continuePath);
   const portalState = await start(portal);
   const choices = await (await visit(resumePath)).text();
-  assert.match(choices, /IT Infrastructure Dashboard · web · admin/);
-  assert.match(choices, /Company Portal · web · admin/);
+  assert.match(choices, /IT Infrastructure Dashboard administrator sign-up on the web/);
+  assert.match(choices, /Company Portal administrator sign-up on the web/);
   const resumeState = await start(continuePath);
   setRedeem(async () => ({ ...applicant, email_verified: true }));
   assert.equal((await callback(resumeState)).headers.get("location"), "https://it-infrastructure.onesa.eu/access-requested");
@@ -949,8 +949,8 @@ test("verification and expired login retry resume the original product across tw
   const chooser = await visit("/account/registration/resume");
   assert.equal(chooser.status, 200);
   const choices = await chooser.text();
-  assert.match(choices, /Onesa Farmer · ios · admin/);
-  assert.match(choices, /Onesa Drone · web · user/);
+  assert.match(choices, /Onesa Farmer administrator sign-up in the iPhone or iPad app/);
+  assert.match(choices, /Onesa Drone sign-up on the web/);
   setRedeem(async () => ({ iss: env.issuer, sub: "oidc|pilot", email: "pilot@onesa.test", email_verified: false }));
   const verify = await signIn(farmer);
   assert.equal(verify.status, 403);
@@ -1551,7 +1551,7 @@ test("product administrators manage only their product list and removals preserv
     { kind: "grant", product: "factory", role: "administrator", status: "active" });
   const directPage = await call("/admin?product=factory", "GET", undefined, { cookie: actor.cookie });
   const directHtml = await directPage.text();
-  const directRow = directHtml.slice(directHtml.indexOf("central-factory-admin@onesa.test"));
+  const directRow = directHtml.slice(directHtml.indexOf("central-factory-admin<wbr>@onesa.test"));
   const directForm = directRow.match(/<form\b[^>]*>([\s\S]*?)<\/form>/)?.[1] || "";
   const directFields = new URLSearchParams();
   for (const input of directForm.matchAll(/<input type="hidden" name="([^"]+)" value="([^"]*)">/g))
@@ -1843,7 +1843,7 @@ test("product administrators verify with Identity's authenticator; other roles c
   const begun = await call(step + "?ticket=" + ticket + "&state=" + state);
   const cookies = { cookie: begun.headers.getSetCookie()[0].split(";")[0], origin: env.origin };
   const html = await (await call(step, "GET", undefined, cookies)).text();
-  assert.match(html, /<title>Set up your authenticator for Onesa Drone<\/title>/);
+  assert.match(html, /<title>Set up your authenticator for Onesa Drone · Onesa Account<\/title>/);
   assert.match(html, /<button class="primary">Verify and continue<\/button>/);
   assert.doesNotMatch(html, /PasoFi/);
   const setupKey = html.match(/aria-label="Authenticator setup key">([A-Z2-7 ]+)</)[1].replaceAll(" ", "");
@@ -2609,7 +2609,7 @@ test("password recovery reports provider timeout as 503 without success audit", 
     { cookie: user.cookie, origin: env.origin },
   );
   assert.equal(result.status, 503);
-  assert.match(await result.text(), /Recovery unavailable/);
+  assert.match(await result.text(), /<h1>Email not confirmed<\/h1>/);
   assert.equal(
     store.one("SELECT 1 FROM audit WHERE action='request-password-recovery'"),
     undefined,
@@ -3051,7 +3051,8 @@ test("an administrator's status control reflects each persisted account state", 
     const page = await call("/admin?id=" + user.id, "GET", undefined, { cookie: admin.cookie });
     const html = await page.text();
     const select = html.match(/Account status<select name="status">(.*?)<\/select>/s)[1];
-    assert.deepEqual([...select.matchAll(/<option selected>([^<]+)<\/option>/g)].map(match => match[1]), [status]);
+    assert.deepEqual([...select.matchAll(/<option value="([^"]+)" selected>([^<]+)<\/option>/g)].map(match => match.slice(1)),
+      [[status, status[0].toUpperCase() + status.slice(1)]]);
   }
 });
 

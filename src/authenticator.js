@@ -14,8 +14,9 @@ const sessionHash = session => digest("auth0-session:" + session);
 // "Trust this browser". For 30 days that browser then completes an ordinary
 // product sign-in without a code. The browser holds a random token in an
 // HttpOnly cookie; only its hash is stored, bound to the account and to the
-// authenticator it was created with. Step-ups, platform administrators,
-// PasoFi staff and Account's own checks never use it.
+// authenticator it was created with. Step-ups and Account's own checks never
+// use it. Everyone whose sign-in needs a code may trust a browser, platform
+// administrators and PasoFi staff included (docs/admin-sessions.md).
 export const trustedBrowserLifetime = 30 * 86400000;
 export const trustedBrowsersPerAccount = 10;
 // One cookie can hold the trust of a few accounts used in the same browser.
@@ -85,13 +86,18 @@ export function accountAuthenticator(store, key) {
   }
 
   function load(token, sessionHash, accountId, now) {
-    return store.one(`SELECT f.hash,f.destination,f.enrollment,f.attempts,
+    const flow = store.one(`SELECT f.hash,f.destination,f.enrollment,f.attempts,f.replacement,
       a.ciphertext,a.last_counter,l.failures AS total_failures
       FROM account_authenticator_flows f JOIN sessions s ON s.hash=f.session_hash
       LEFT JOIN account_authenticators a ON a.id=s.id
       LEFT JOIN account_authenticator_limits l ON l.id=s.id AND l.ends_at>?
       WHERE f.hash=? AND s.hash=? AND s.id=? AND f.expires>? AND s.expires>?`,
     now, digest(token), sessionHash, accountId, now, now);
+    // A first setup ends once an authenticator exists, for example when another
+    // browser finished its setup first. Only a flow started as a replacement,
+    // which needs a fresh code from the current app, may change it.
+    if (flow?.enrollment && Boolean(flow.ciphertext) !== (flow.replacement === 1)) return undefined;
+    return flow;
   }
   function matchCode(ciphertext, accountId, previous, code, now) {
     if (!/^\d{6}$/.test(code)) return;
@@ -152,14 +158,15 @@ export function accountAuthenticator(store, key) {
       if (!store.one("SELECT 1 FROM account_authenticators WHERE id=?", accountId)) return null;
       const token = secret();
       store.run("DELETE FROM account_authenticator_flows WHERE expires<=?", now);
-      store.run("INSERT INTO account_authenticator_flows(hash,session_hash,destination,expires,enrollment) VALUES(?,?,?,?,?)",
+      store.run("INSERT INTO account_authenticator_flows(hash,session_hash,destination,expires,enrollment,replacement) VALUES(?,?,?,?,?,1)",
         digest(token), sessionHash, destination, now + validity, seal(randomBytes(20), accountId));
       return token;
     },
     view(token, sessionHash, accountId, now) {
       const flow = load(token, sessionHash, accountId, now);
       if (!flow) return null;
-      return { locked: flow.attempts >= 5 || (flow.total_failures ?? 0) >= 10,
+      // Five wrong codes end this check; ten in ten minutes pause the account.
+      return { locked: (flow.total_failures ?? 0) >= 10 ? "account" : flow.attempts >= 5 ? "flow" : null,
         setupKey: flow.enrollment ? base32(open(flow.enrollment, accountId)) : null,
         replacing: Boolean(flow.ciphertext && flow.enrollment) };
     },
@@ -238,7 +245,8 @@ export function accountAuthenticator(store, key) {
           LEFT JOIN account_authenticator_limits l ON l.id=f.id AND l.ends_at>?
           WHERE f.browser_hash=? AND f.expires>? AND f.verified_at IS NULL`, now, digest(browser), now);
         if (!flow || (!flow.ciphertext && !flow.enrollment)) return {status:"expired"};
-        if (flow.attempts >= 5 || (flow.failures ?? 0) >= 10) return {status:"limited"};
+        if (flow.attempts >= 5 || (flow.failures ?? 0) >= 10)
+          return {status:"limited", wait: (flow.failures ?? 0) >= 10};
         const backup = flow.ciphertext ? backupCodeInput(code) : null;
         if (!backup && !/^\d{6}$/.test(code)) return {status:"invalid"};
         const approved = backup ? (spendBackupCode(flow.id, backup) ? "backup" : undefined)
