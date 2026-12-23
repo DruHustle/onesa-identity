@@ -327,15 +327,18 @@ function freshFactorRequested(event) {
 // and PasoFi Staff send the multi-factor ACR on every sign-in, so for them
 // that ACR alone is the ordinary sign-in. PasoFi Staff also always asks for a
 // password from the last five minutes (max_age=300). Their step-ups add
-// prompt=login and max_age=0.
+// prompt=login and max_age=0. Internal Documents has no step-up: it sends
+// prompt=login only to ask for the password again after someone signs out or
+// switches account, so that is an ordinary sign-in too.
 function trustableSignIn(event, product) {
   const transaction = event.transaction || {};
   const query = event.request?.query || {};
   const words = value => Array.isArray(value) ? value : String(value || "").split(/\s+/).filter(Boolean);
   const acr = words(transaction.acr_values);
   const ordinaryMaxAge = query.max_age === undefined || product === "pasofi" && query.max_age === "300";
+  const forced = [...words(transaction.prompt), ...words(query.prompt)].includes("login");
   if (transaction.protocol !== "oidc-basic-profile" ||
-      [...words(transaction.prompt), ...words(query.prompt)].includes("login") || !ordinaryMaxAge) return false;
+      forced && product !== "internal-documents" || !ordinaryMaxAge) return false;
   return acr.length === 0 ||
     (product === "portal" || product === "pasofi") && acr.length === 1 && acr[0] === farmerMfaAcr;
 }

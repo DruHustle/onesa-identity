@@ -416,13 +416,20 @@ test("the Action marks only ordinary sign-ins as trustable and passes the passwo
   assert.equal((await run({ product: "portal", acr: [mfa] })).trust, "sign-in");
   assert.equal((await run({ product: "portal", acr: [mfa], platform: true })).trust, "sign-in");
   assert.equal((await run({ product: "pasofi", acr: [mfa], query: { max_age: "300" } })).trust, "sign-in");
+  // Internal Documents asks for the password again after a sign-out. That is
+  // its ordinary sign-in, whether Auth0 reports the prompt or only the query.
+  assert.equal((await run({ product: "internal-documents", prompt: ["login"], query: { prompt: "login" } })).trust, "sign-in");
+  assert.equal((await run({ product: "internal-documents", query: { prompt: "login" }, platform: true })).trust, "sign-in");
   // Step-ups: no trust.
   for (const options of [
     { product: "portal", acr: [mfa, operation], prompt: ["login"], query: { max_age: "0" } },
     { product: "portal", acr: [mfa], prompt: ["login"] },
     { product: "security", acr: [mfa] },
     { product: "robot", acr: ["urn:onesa:mfa"] },
-    { product: "internal-documents", query: { prompt: "login" } },
+    { product: "internal-documents", query: { prompt: "login", max_age: "0" } },
+    { product: "internal-documents", acr: [mfa], query: { prompt: "login" } },
+    { product: "factory", query: { prompt: "login" } },
+    { product: "engineering-documents", prompt: ["login"] },
     { product: "mobile", acr: [mfa], query: { max_age: "300" } },
     { product: "internal-documents", query: { max_age: "0" } },
     { product: "portal", acr: [mfa], query: { max_age: "300" } },
