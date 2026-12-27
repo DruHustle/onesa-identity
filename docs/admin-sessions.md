@@ -152,7 +152,10 @@ and never look at the cookie.
     registration, administrator or staff request is revoked or rejected;
   - the person removes a trusted browser, or uses **Sign out everywhere**.
 
-  Restoring the account or the role later does not bring the code back.
+  Restoring the account or the role later does not bring the code back. A new
+  code entered later in the same browser session counts there like any other: for
+  sign-ins, and for refreshes in which Auth0 names that session. An earlier Onesa
+  AI sign-in stays out for good (below).
 - While the account is suspended or the role is missing, Identity also returns
   no decision, so a refresh is refused in any case.
 - In another browser or device, or after Auth0 ended the session and the person
@@ -167,9 +170,10 @@ Auth0 ends its own sessions, and Onesa AI's refreshes are refused (below).
 **Two people, one browser.** Identity keeps one code for each Auth0 session,
 together with the person who entered it. Auth0 can keep the same session when
 somebody else signs in in that browser. The later person's code then replaces
-the earlier one: the earlier person is asked again, or signed out of Onesa AI at
-the next refresh. Nobody can use the other person's code. Test with a second
-account only in a separate browser profile.
+the earlier one, and the earlier person is asked again. Nobody can use the other
+person's code. Onesa AI's refreshes are not affected, because each sign-in there
+has its own name (below). Test with a second account only in a separate browser
+profile.
 
 Platform administrators get no remembered code. They verify at every
 sign-in, and their refreshes are refused. PasoFi renews staff sessions by its
@@ -188,9 +192,11 @@ Onesa AI's server keeps an administrator signed in for the eight hours of one
 code, although Auth0 names no session at a refresh:
 
 1. At a sign-in with a code through Onesa AI's confidential client, the Action
-   puts the session it just gave Identity into the ID token, as the claim
+   makes a random name for this one sign-in and passes it to `/finish` as
+   `renewalSession`. Identity remembers the code under that name, beside the
+   browser session. The Action puts the same name into the ID token, as the claim
    `https://onesa.eu/session`. No other client or product gets this claim. It is
-   not the ID token's `sid`, and nothing may rely on the two being equal.
+   neither Auth0's session nor the ID token's `sid`.
 2. The AI server keeps it in its encrypted sign-in record, for administrators
    only, and carries it through every renewal. It never reaches a browser, the
    phone app or a log.
@@ -204,10 +210,18 @@ code, although Auth0 names no session at a refresh:
    value as one.
 
 The value is a lookup key, not a proof. Identity still needs a code by the same
-person in that session, less than eight hours old. A refresh writes nothing, so
-the eight hours always count from the code. A new code for another product in the
-same browser session gives the refreshed tokens its later time; the AI session
-still ends when its own sign-in's eight hours are over.
+person at that sign-in, less than eight hours old. A refresh writes nothing, and
+no later code is ever remembered under an earlier name, so the eight hours always
+count from the sign-in's own code.
+
+This is also why the name is not the browser session. When access is withdrawn,
+Identity forgets the code under every name of that person. If the names were
+browser sessions, the person's next code in the same browser would let the
+earlier sign-ins in again: a phone approved from that browser, or a copied
+record. With a name for each sign-in they stay out, and only the new sign-in
+counts. Should Auth0 ever start to name the session itself at these refreshes
+(the log then says `session named` for Onesa AI), this protection no longer
+holds and the rule must change first.
 
 Three rules hold only for Onesa AI:
 
@@ -242,7 +256,8 @@ shared computer, sign out in Onesa AI itself.
 ### Release and undo
 
 - **Identity first.** It adds the triggers at start-up to the existing database
-  and forgets no code by starting. An older version works with them in place.
+  and forgets no code by starting. An older version works with them in place, but
+  ignores the name of a sign-in: Onesa AI's refreshes are then refused.
 - **The Action and the AI server** can follow in either order. An older AI
   server ignores the claim; an older Action ignores the field.
 - **Then `factorSession: true`** on the AI entry. Before that, an administrator's

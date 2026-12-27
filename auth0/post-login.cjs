@@ -312,12 +312,14 @@ function authSessionId(event) {
   const id = event.session?.id;
   return typeof id === "string" && id.length >= 8 && id.length <= 512 ? id : undefined;
 }
-// Auth0 names no browser session when it renews an ordinary refresh token. The
-// confidential clients listed here get the session of their own sign-in in the
-// ID token, keep it on their server and send it back with a renewal. It is only
-// a lookup key: Identity still needs a code this same person entered in that
-// session less than eight hours ago. Never list a public client: anybody can
-// send any value as one.
+// Auth0 names no browser session when it renews an ordinary refresh token. For
+// the confidential clients listed here the rule gives every sign-in with a code
+// a random name. Identity remembers the code under it, and the client gets it in
+// the ID token, keeps it on its server and sends it back with a renewal. It is
+// only a lookup key: Identity still needs a code this same person entered at
+// that sign-in less than eight hours ago. It must not be the browser session:
+// after a withdrawal, a new code there would let the earlier sign-ins in again.
+// Never list a public client: anybody can send any value as one.
 const renewalSessionClients = new Map([["rvtdn6j5HU9UoOAtKqwwap0zScztP42a", "ai"]]);
 const renewalSessionClaim = "https://onesa.eu/session";
 function renewalSessionId(event) {
@@ -635,6 +637,7 @@ async function applyPolicy(event, api, continuing = false) {
       body.state = event.request?.query?.state ?? event.request?.body?.state;
       if ((body.receipt !== undefined && typeof body.receipt !== "string") || typeof body.state !== "string") return deny();
       body.browserReceipt = browserReceipt(event);
+      if (decision.product === renewalSessionClients.get(event.client?.client_id)) body.renewalSession = crypto.randomUUID();
     } else {
       body.continuation = "state";
       body.bindBrowser = true;
@@ -661,9 +664,8 @@ async function applyPolicy(event, api, continuing = false) {
       }
       if (!Number.isSafeInteger(proof.mfaTime) || proof.mfaTime > now || now - proof.mfaTime >= 300) return deny();
       mfaTime = proof.mfaTime;
-      // The exact value Identity just remembered this code under, if it does.
-      if (body.session && decision.product === renewalSessionClients.get(event.client?.client_id))
-        api.idToken.setCustomClaim(renewalSessionClaim, body.session);
+      // The exact name Identity just remembered this code under, if it does.
+      if (body.renewalSession) api.idToken.setCustomClaim(renewalSessionClaim, body.renewalSession);
     } catch {
       return deny();
     }

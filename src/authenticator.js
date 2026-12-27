@@ -346,7 +346,9 @@ export function accountAuthenticator(store, key) {
     },
     // Bound to the person and to the Auth0 session of the browser that entered
     // the code: another device, or a new sign-in after sign-out, has another
-    // session and must enter its own code.
+    // session and must enter its own code. A sign-in with a name of its own is
+    // remembered under that too. Nothing writes such a row again, so once it is
+    // gone, a later code in the same browser does not bring the sign-in back.
     rememberStaffFactor(id, session, verifiedAt, now) {
       if (!validAuthSession(session) || !Number.isSafeInteger(verifiedAt) || verifiedAt > now) return;
       store.run("DELETE FROM staff_factor_sessions WHERE verified_at<=?", now - staffFactorSession);

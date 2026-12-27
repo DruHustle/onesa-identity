@@ -4,8 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountAuthenticator, authenticatorCode } from "../src/authenticator.js";
-import { openStore } from "../src/store.js";
-import { ns, signInWorld } from "./sign-in-world.js";
+import { digest, openStore } from "../src/store.js";
+import { ns, origin, signInWorld } from "./sign-in-world.js";
 
 const aiClient = "rvtdn6j5HU9UoOAtKqwwap0zScztP42a", phoneClient = "EZ1wcVKAy90hqXXye9w16oG0S34zoiPt";
 const ai = "https://api.ai.onesa.test", drone = "https://api.drone.onesa.test", portal = "https://api.portal.onesa.test",
@@ -30,9 +30,15 @@ function world(t, { factorSession = true } = {}) {
   const roles = { ai: "administrator", drone: "administrator", portal: "administrator", "internal-documents": "administrator" };
   const admin = w.person("auth0|ai-admin", roles), other = w.person("auth0|other-admin", roles);
   const at = { who: admin, client: aiClient, audience: ai, session };
-  const signIn = (changes, options) => w.signIn({ ...at, ...changes }, options);
-  // What the AI server sends: Auth0 names no session, the server names its own.
-  const renew = ({ body, sent = session, ...changes } = {}) => w.renew({ ...at, session: undefined,
+  // The name in the ID token of the newest Onesa AI sign-in.
+  let name = "no-sign-in-has-a-name-yet";
+  const signIn = async (changes, options) => {
+    const answer = await w.signIn({ ...at, ...changes }, options);
+    name = answer.idClaims[claim] ?? name;
+    return answer;
+  };
+  // What the AI server sends: Auth0 names no session, the server names its own sign-in.
+  const renew = ({ body, sent = name, ...changes } = {}) => w.renew({ ...at, session: undefined,
     body: body ?? { grant_type: "refresh_token", onesa_product: "ai", onesa_session: sent }, ...changes });
   const kept = async changes => {
     const answer = await renew(changes);
@@ -49,23 +55,43 @@ function world(t, { factorSession = true } = {}) {
   const decisions = () => w.requests.filter(request => request.path === "/internal/decision").map(request => request.body);
   const age = milliseconds => w.store.run("UPDATE staff_factor_sessions SET verified_at=?", Date.now() - milliseconds);
   const remembered = who => w.store.one("SELECT count(*) AS n FROM staff_factor_sessions WHERE id=?", who.id).n;
-  return { ...w, admin, other, at, signIn, renew, kept, refused, decisions, age, remembered };
+  return { ...w, admin, other, at, signIn, renew, kept, refused, decisions, age, remembered, name: () => name };
+}
+// A step-up asks for a code even where one is remembered.
+const newCodeElsewhere = { client: "docs-web", audience: docs, acr: ["http://schemas.openid.net/pape/policies/2007/06/multi-factor"] };
+// After access was withdrawn, the earlier sign-in stays out for good. A new code
+// in the same browser session, for any product, helps only the sign-in it is for.
+async function startsAgain(w, changes = {}) {
+  const earlier = w.name();
+  await w.refused({ sent: earlier, ...changes });
+  await w.signIn(newCodeElsewhere);
+  await w.refused({ sent: earlier, ...changes });
+  await w.signIn();
+  assert.notEqual(w.name(), earlier);
+  await w.refused({ sent: earlier, ...changes });
+  await w.kept(changes);
 }
 
 test("Onesa AI's server names its own sign-in, and the administrator's code counts for eight hours from its real time", async t => {
   const w = world(t);
   const signedIn = await w.signIn();
-  // The ID token names exactly the session Identity remembered the code under.
-  assert.deepEqual(signedIn.idClaims, { [claim]: session });
+  // The ID token carries exactly the name Identity remembered the code under:
+  // a new one for each sign-in, never the browser session itself.
+  assert.deepEqual(Object.keys(signedIn.idClaims), [claim]);
+  const name = signedIn.idClaims[claim];
+  assert.match(name, /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
   assert.equal(Object.hasOwn(signedIn.claims, claim), false, "the access token does not carry it");
   assert.equal(w.requests.at(-1).body.session, session);
+  assert.equal(w.requests.at(-1).body.renewalSession, name);
+  assert.deepEqual(w.store.all("SELECT session_hash FROM staff_factor_sessions").map(row => row.session_hash).sort(),
+    [session, name].map(value => digest("auth0-session:" + value)).sort(), "only hashes are stored");
   const mfaTime = signedIn.claims[ns + "mfa_time"];
   for (let renewal = 0; renewal < 3; renewal += 1) {
-    const { claims, idClaims } = await w.kept({ sent: signedIn.idClaims[claim] });
+    const { claims, idClaims } = await w.kept({ sent: name });
     assert.deepEqual(claims, { [ns + "mfa_time"]: mfaTime, [ns + "user_id"]: w.admin.id,
       [ns + "products"]: ["ai"], [ns + "roles"]: ["administrator"] });
     assert.deepEqual(idClaims, {}, "a renewal names nothing again");
-    assert.equal(w.decisions().at(-1).session, session);
+    assert.equal(w.decisions().at(-1).session, name);
   }
   assert.equal(Math.floor(w.store.one("SELECT verified_at FROM staff_factor_sessions").verified_at / 1000), mfaTime, "a renewal moves nothing");
   w.age(eightHours - 60000);
@@ -100,8 +126,9 @@ test("a second sign-in to Onesa AI in the same browser session asks for the code
 test("a renewal without the right name gives nothing, and is refused as before", async t => {
   const w = world(t);
   await w.signIn();
-  const wrong = [undefined, null, "", "short77", "a".repeat(513), 7, true, [session], { id: session },
-    session + " ", session + "\n", "\t" + session, session + "\u0000", "two words of a session"];
+  const name = w.name();
+  const wrong = [undefined, null, "", "short77", "a".repeat(513), 7, true, [name], { id: name },
+    name + " ", name + "\n", "\t" + name, name + "\u0000", "two words of a session"];
   for (const onesa_session of wrong)
     await w.refused({ body: { grant_type: "refresh_token", onesa_product: "ai", onesa_session } }, lines.absent);
   assert.ok(w.decisions().slice(-wrong.length).every(body => !Object.hasOwn(body, "session")));
@@ -111,10 +138,10 @@ test("a renewal without the right name gives nothing, and is refused as before",
   await w.refused({ sent: sid });
   await w.refused({ who: w.other });
   // The right value in the wrong place, or without the product beside it.
-  await w.refused({ body: { session, sid: session, onesa_product: "ai" } }, lines.absent);
-  await w.refused({ body: { onesa_session: session } }, lines.absent);
-  await w.refused({ body: { onesa_session: session, onesa_product: "drone" } }, lines.absent);
-  await w.refused({ body: {}, query: { onesa_session: session, onesa_product: "ai" } }, lines.absent);
+  await w.refused({ body: { session: name, sid: name, onesa_product: "ai" } }, lines.absent);
+  await w.refused({ body: { onesa_session: name } }, lines.absent);
+  await w.refused({ body: { onesa_session: name, onesa_product: "drone" } }, lines.absent);
+  await w.refused({ body: {}, query: { onesa_session: name, onesa_product: "ai" } }, lines.absent);
   // What Auth0 names itself always wins over what the client sends.
   await w.refused({ session: "another-session-named-by-auth0" }, lines.named);
   await w.refused({ session: "short" }, lines.absent);
@@ -131,14 +158,17 @@ test("only Onesa AI's confidential client may name a session, and only for Onesa
   await w.refused({ audience: drone }, lines.absent);                      // the right client for other products
   await w.refused({ audience: portal }, lines.absent);
   // On a sign-in the field means nothing: a browser cannot name its session.
-  const fields = { onesa_session: session, onesa_product: "ai" };
+  const fields = { onesa_session: w.name(), onesa_product: "ai" };
   const signIn = await w.begin({ ...w.at, session: undefined, query: fields, body: fields });
   assert.ok(signIn.address, "the code page opens");
   assert.ok(!Object.hasOwn(w.decisions().at(-1), "session"));
   // No other client or product gets the claim, and neither does a sign-in without a code.
   assert.deepEqual((await w.signIn({ client: phoneClient })).idClaims, {});
-  for (const [client, audience] of [["docs-web", docs], ["drone-web", drone], [aiClient, drone], [aiClient, portal], ["portal-web", portal]])
+  assert.ok(!Object.hasOwn(w.requests.at(-1).body, "renewalSession"));
+  for (const [client, audience] of [["docs-web", docs], ["drone-web", drone], [aiClient, drone], [aiClient, portal], ["portal-web", portal]]) {
     assert.deepEqual((await w.signIn({ client, audience, session: "session-for-" + client + audience })).idClaims, {});
+    assert.ok(!Object.hasOwn(w.requests.at(-1).body, "renewalSession"));
+  }
   const user = w.person("auth0|ai-user", { ai: "user" });
   const ordinary = await w.begin({ ...w.at, who: user });
   assert.deepEqual([ordinary.address, ordinary.denials, ordinary.idClaims], [null, [], {}]);
@@ -152,7 +182,7 @@ test("only Onesa AI's confidential client may name a session, and only for Onesa
 test("without factorSession on the entry nothing is remembered and nothing is kept", async t => {
   const w = world(t, { factorSession: false });
   // The name still travels, so the log shows that it arrives before the switch.
-  assert.deepEqual((await w.signIn()).idClaims, { [claim]: session });
+  assert.ok((await w.signIn()).idClaims[claim]);
   assert.equal(w.remembered(w.admin), 0);
   await w.refused();
 });
@@ -168,9 +198,9 @@ test("a password changed after the code ends the renewals; one changed before do
   await w.kept({ passwordReset: "not a date" });
   await w.refused(changed(1000));
   await w.refused(changed(1800 * 1000));
-  // A new code after the change starts again.
-  await w.signIn();
-  await w.kept(changed(1800 * 1000));
+  // A new code after the change starts again, for its own sign-in only. That
+  // also holds if Auth0 keeps the same browser session across the change.
+  await startsAgain(w, changed(1800 * 1000));
   // Other products keep their own rule: a session Auth0 names, no password check.
   const elsewhere = { client: "drone-web", audience: drone, session: "session-of-the-drone-sign-in" };
   await w.signIn(elsewhere);
@@ -188,24 +218,26 @@ for (const [name, withdraw, restore] of [
   ["an authenticator reset by an administrator", w => reset(w, w.admin, w.other)],
   ["a product administrator role that is revoked", w => {
     w.store.run("INSERT INTO product_administrators(id,product,status) VALUES(?,'factory','active')", w.admin.id);
-    assert.equal(w.remembered(w.admin), 1);
+    assert.equal(w.remembered(w.admin), 2);
     w.store.run("UPDATE product_administrators SET status='revoked' WHERE id=?", w.admin.id);
   }],
   ["an administrator request that is revoked", w => w.store.audit("operator:test", "product-administrator-request", w.admin.id,
     { product: "factory", status: "revoked" })],
+  ["Sign out everywhere", w => {
+    w.store.run("INSERT INTO sessions VALUES(?,?,'csrf',?,?)", digest("account-cookie"), w.admin.id, Date.now() + 600000, Date.now());
+    return w.call("/account/sign-out-everywhere", "POST", "csrf=csrf", { cookie: "__Host-onesa-session=account-cookie", origin });
+  }],
 ]) test(name + " needs a new code", async t => {
   const w = world(t);
-  await w.signIn();
   await w.signIn({ who: w.other, session: "session-of-the-other-admin" });
+  await w.signIn();
   await w.kept();
-  withdraw(w);
+  await withdraw(w);
   assert.equal(w.remembered(w.admin), 0);
-  assert.equal(w.remembered(w.other), 1, "nobody else is affected");
+  assert.equal(w.remembered(w.other), 2, "nobody else is affected");
   // Nothing was renewed in between; the old code is still worth nothing.
   restore?.(w);
-  await w.refused();
-  await w.signIn();
-  await w.kept();
+  await startsAgain(w);
 });
 
 test("a removed role and a suspended account are refused before any code is looked at", async t => {
@@ -227,22 +259,20 @@ test("replacing one's own authenticator ends every sign-in that counts on an ear
   const authenticator = accountAuthenticator(w.store, Buffer.alloc(32, 7));
   w.store.run("INSERT INTO sessions VALUES('account-session',?,'csrf',?,?)", w.admin.id, Date.now() + 600000, Date.now());
   const token = authenticator.startReplacement("account-session", w.admin.id, "/account", Date.now());
-  assert.equal(w.remembered(w.admin), 1, "starting changes nothing");
+  assert.equal(w.remembered(w.admin), 2, "starting changes nothing");
   const { setupKey } = authenticator.view(token, "account-session", w.admin.id, Date.now());
   const key = Buffer.from(Array.from(setupKey, char => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(char)
     .toString(2).padStart(5, "0")).join("").match(/[01]{8}/g).map(value => parseInt(value, 2)));
   assert.equal(authenticator.verify(token, "account-session", w.admin.id,
     authenticatorCode(key, Math.floor(Date.now() / 30000)), Date.now()).status, "verified");
-  await w.refused();
   w.keys.set(w.admin.id, key);
-  await w.signIn();
-  await w.kept();
+  await startsAgain(w);
 });
 
 test("removing a trusted browser ends the sign-ins that count on an earlier code", async t => {
   const w = world(t);
-  await w.signIn();
   await w.signIn({ who: w.other, session: "session-of-the-other-admin" });
+  await w.signIn();
   // A trusted browser: its sign-in counts from the moment it was checked.
   await w.signIn({}, { trust: true });
   await w.kept();
@@ -252,24 +282,43 @@ test("removing a trusted browser ends the sign-ins that count on an earlier code
   assert.equal(authenticator.removeTrustedBrowser(w.admin.id, "unknown"), null);
   await w.kept();
   assert.ok(authenticator.removeTrustedBrowser(w.admin.id, ref));
-  await w.refused();
-  assert.equal(w.remembered(w.other), 1);
+  assert.equal(w.remembered(w.other), 2);
+  await startsAgain(w);
 });
 
-test("two people in one browser session never share a code; the later one replaces the earlier", async t => {
+test("two people in one browser session never share a code", async t => {
   const w = world(t);
   await w.signIn();
+  const first = w.name();
   await w.kept();
   await w.refused({ who: w.other });
   // Auth0 can keep one session ID when somebody else signs in in that browser.
   await w.signIn({ who: w.other });
-  assert.equal(w.store.one("SELECT count(*) AS n FROM staff_factor_sessions").n, 1);
+  const second = w.name();
   await w.kept({ who: w.other });
-  await w.refused();
-  // The first person's new code works and ends the second one's.
+  await w.refused({ who: w.other, sent: first });
+  await w.refused({ sent: second });
+  // Each sign-in counts on its own code, also on a phone approved from it.
+  await w.kept({ sent: first });
+  // At a sign-in only the later person's code still counts in that session.
+  const documents = { client: "docs-web", audience: docs };
+  assert.ok((await w.begin({ ...w.at, ...documents })).address, "the first person is asked again");
+  assert.equal((await w.begin({ ...w.at, ...documents, who: w.other })).address, null);
+});
+
+test("a later code in the same browser session neither moves nor lengthens an earlier Onesa AI sign-in", async t => {
+  const w = world(t);
+  const mfaTime = (await w.signIn()).claims[ns + "mfa_time"] - 7 * 3600;
+  w.age(7 * 3600 * 1000);
+  const earlier = w.name();
+  await w.signIn(newCodeElsewhere);
   await w.signIn();
+  const { claims } = await w.kept({ sent: earlier });
+  assert.ok(Math.abs(claims[ns + "mfa_time"] - mfaTime) <= 1);
+  w.store.run("UPDATE staff_factor_sessions SET verified_at=? WHERE session_hash=?",
+    Date.now() - eightHours - 1000, digest("auth0-session:" + earlier));
+  await w.refused({ sent: earlier });
   await w.kept();
-  await w.refused({ who: w.other });
 });
 
 test("an existing database forgets remembered codes after the upgrade, and an older version still works with it", async t => {

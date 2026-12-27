@@ -5,7 +5,7 @@ import qrcode from "qrcode-generator";
 import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import {
-  accountAuthenticator, backupCodeCount, backupCodeInput, validAuthSession,
+  accountAuthenticator, backupCodeCount, backupCodeInput,
   trustedBrowserLifetime, trustedBrowserTokens, trustedBrowserTokensPerCookie,
 } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
@@ -986,7 +986,7 @@ export function createApp(store, env, client = authClient(env)) {
       if (!authenticator || !compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
       const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce, redirectUri, session,
-        trust, passwordChangedAt, bindBrowser, browserReceipt } = await req.json();
+        trust, passwordChangedAt, bindBrowser, browserReceipt, renewalSession } = await req.json();
       const resource = resourceFor(audience, redirectUri);
       const actor = typeof subject === "string" && subject.length <= 512 && store.lookup(env.issuer, subject);
       if (!actor || actor.status !== "active" || !resource?.clients.includes(clientId))
@@ -1027,9 +1027,10 @@ export function createApp(store, env, client = authClient(env)) {
       // Internal staff tools, and products that opted in, reuse this code for
       // the rest of the same Auth0 browser session (eight hours at most). Every
       // other product still asks at each sign-in, because its own checks want
-      // proof under five minutes.
-      if (!farmerFactor && factorSession(resource) && validAuthSession(session))
-        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now);
+      // proof under five minutes. The name the Action gave this one sign-in is
+      // remembered beside the browser session, for its own renewals.
+      if (!farmerFactor && factorSession(resource)) for (const name of [session, renewalSession])
+        authenticator.rememberStaffFactor(actor.id, name, proof.verified_at, now);
       return Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) });
     }
     if (p === pasoFiFactorPath && ["GET", "POST"].includes(method)) {
