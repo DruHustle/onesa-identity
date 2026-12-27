@@ -176,7 +176,7 @@ test("interactive PasoFi staff sign-in requires the one-use Authenticator contin
   await policy.onExecutePostLogin(f.event,f.api);
   assert.deepEqual(redirects,[["https://identity.onesa.test/account/pasofi-authenticator",{query:{ticket}}]]);
   assert.deepEqual(f.claims,{});
-  f.event.request.query={state,onesa_factor_receipt:browserReceipt};
+  f.event.request.query={state,onesa_browser_receipt:browserReceipt};
   await policy.onContinuePostLogin(f.event,f.api);
   assert.equal(f.claims[ns+"products"][0],"pasofi");
   assert.ok(f.claims[ns+"mfa_time"]);

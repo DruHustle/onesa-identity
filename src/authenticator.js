@@ -320,11 +320,15 @@ export function accountAuthenticator(store, key) {
       return store.all(`SELECT token_hash,ref,label,created_at,expires,last_used_at FROM trusted_browsers
         WHERE id=? AND expires>? ORDER BY created_at DESC`, id, now);
     },
-    // Removing trust needs no code: it only takes access away.
+    // Removing trust needs no code: it only takes access away. A code step that
+    // is verified but not yet finished goes too: the browser may have done it.
     removeTrustedBrowser(id, ref) {
       return store.atomic(() => {
         const removed = store.one("DELETE FROM trusted_browsers WHERE id=? AND ref=? RETURNING token_hash,label", id, String(ref ?? ""));
-        if (removed) store.audit(id, "trusted-browser-removed", id, { label: removed.label });
+        if (removed) {
+          store.run("DELETE FROM pasofi_authenticator_flows WHERE id=? AND verified_at IS NOT NULL", id);
+          store.audit(id, "trusted-browser-removed", id, { label: removed.label });
+        }
         return removed?.token_hash ?? null;
       });
     },

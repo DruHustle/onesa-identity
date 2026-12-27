@@ -32,11 +32,16 @@ So the step ends with a one-time receipt:
    (`bindBrowser: true`).
 2. When the step is finished (typed code, backup code, first set-up or trusted
    browser), Identity makes a random receipt, stores only its hash with the
-   pending step, and adds it as `onesa_factor_receipt` to the address that
+   pending step, and adds it as `onesa_browser_receipt` to the address that
    leads that browser back to Auth0's `/continue`.
 3. The Action passes it to `/finish` as `browserReceipt`. Without the matching
    receipt Identity refuses. A refused try uses nothing up, so the right
    browser can still finish.
+
+A finished step waits at most five minutes for the browser to go back to Auth0.
+Everything that ends trust in a browser below, except a password change and the
+30 days, also ends this person's waiting steps. The sign-in is then refused
+once.
 
 This holds for every sign-in with a code: staff tools, product administrators,
 PasoFi staff, Farmer's sensitive actions and the phone apps, whose code page
@@ -62,12 +67,20 @@ starts with the Action.
 | new | new | The receipt is required. |
 
 Either part can be undone alone and in any order. A sign-in already on the
-code page keeps the way it was started. The only exception is a sign-in
-started by the new Action and continued by the old one, in the minutes after
-the Action was undone: it is refused once, and the person signs in again.
+code page keeps the way it was started. Two cases are refused once, and the
+person signs in again:
 
-Check right after publishing the Action, and undo it at once if the first one
-fails (that would mean Auth0 does not pass the receipt on):
+- a sign-in started by the new Action and continued by the old one, in the
+  minutes after the Action was undone;
+- a sign-in whose code was entered while Identity was undone, when the new
+  Identity is back before the sign-in ends. To avoid it, wait five minutes
+  before putting the new Identity back.
+
+The Action asks for the receipt for every product at once. If Auth0 did not pass
+it on, nobody could sign in with a code until the Action is undone. So have the
+previous version of the Action ready to restore before publishing, publish at a
+quiet time, make the first check within the same minute, and undo the Action at
+once if it fails:
 
 1. A staff sign-in with a code, and one in a trusted browser.
 2. A PasoFi staff sign-in.

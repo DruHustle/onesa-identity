@@ -74,7 +74,7 @@ function fixture(t, { existing = true, product = "farmer" } = {}) {
       continue: (state, receipt) => {
         // Auth0 replaces the request query on resumption. No browser-returned
         // nonce or max_age may substitute for the original transaction binding.
-        event.request = { query: { state, ...(receipt ? { onesa_factor_receipt: receipt } : {}) } };
+        event.request = { query: { state, ...(receipt ? { onesa_browser_receipt: receipt } : {}) } };
         return policy.onContinuePostLogin(event, api);
       } };
   }
@@ -109,7 +109,7 @@ function setupKey(html) {
 }
 
 // The one-time receipt in the address that leads this browser back to Auth0.
-const receiptOf = html => html.match(/\/continue\?state=[\w-]+&amp;onesa_factor_receipt=([\w-]{43})"/)?.[1];
+const receiptOf = html => html.match(/\/continue\?state=[\w-]+&amp;onesa_browser_receipt=([\w-]{43})"/)?.[1];
 async function verify(f, started, key, extraHeaders = {}) {
   const code = authenticatorCode(key, Math.floor(f.now() / 30000));
   return f.call(factorPath, "POST", new URLSearchParams({ csrf: started.csrf, code }).toString(),

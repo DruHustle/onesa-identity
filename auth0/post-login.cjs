@@ -349,9 +349,10 @@ function passwordChangedAt(event) {
 }
 // Identity gives the browser that did the code step a one-time receipt in the
 // address back to Auth0. Passing it on shows that the same browser continues,
-// so a code step finished in somebody else's browser is worth nothing.
+// so a code step finished in somebody else's browser is worth nothing. Like
+// `state`, it is read from wherever Auth0 puts the parameters of /continue.
 function browserReceipt(event) {
-  const receipt = event.request?.query?.onesa_factor_receipt;
+  const receipt = event.request?.query?.onesa_browser_receipt ?? event.request?.body?.onesa_browser_receipt;
   return typeof receipt === "string" && /^[\w-]{43}$/.test(receipt) ? receipt : undefined;
 }
 function farmerMfaRequested(event, continuing) {

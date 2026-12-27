@@ -1067,7 +1067,7 @@ export function createApp(store, env, client = authClient(env)) {
       const returning = ({ state, browserReceipt }, status, cookies) => {
         const next = new URL("/continue", env.issuer);
         next.searchParams.set("state", state);
-        if (browserReceipt) next.searchParams.set("onesa_factor_receipt", browserReceipt);
+        if (browserReceipt) next.searchParams.set("onesa_browser_receipt", browserReceipt);
         const response = page("Returning to " + productName,
           '<p role="status">' + esc(status) + '</p>' +
           '<div class="fallback"><p class="muted">Still on this page?</p>' +
@@ -1922,10 +1922,12 @@ export function createApp(store, env, client = authClient(env)) {
       }
       if (p === signOutEverywherePath) {
         // Every Onesa account session of this person ends, every remembered
-        // code and trusted browser is forgotten, then this browser signs out.
+        // code, trusted browser and verified code step is forgotten, then this
+        // browser signs out.
         store.atomic(() => {
           const sessions = store.run("DELETE FROM sessions WHERE id=?", session.id).changes;
           store.run("DELETE FROM staff_factor_sessions WHERE id=?", session.id);
+          store.run("DELETE FROM pasofi_authenticator_flows WHERE id=? AND verified_at IS NOT NULL", session.id);
           const browsers = store.run("DELETE FROM trusted_browsers WHERE id=?", session.id).changes;
           store.audit(session.id, "signed-out-everywhere", session.id, { sessions, trustedBrowsers: browsers });
         });

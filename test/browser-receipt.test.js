@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { accountAuthenticator } from "../src/authenticator.js";
 import { digest } from "../src/store.js";
-import { ns, signInWorld } from "./sign-in-world.js";
+import { ns, origin, signInWorld } from "./sign-in-world.js";
 
 const portal = "https://api.portal.onesa.test", pasofi = "https://api.pasofi.onesa.test", drone = "https://api.drone.onesa.test";
 const mfa = "http://schemas.openid.net/pape/policies/2007/06/multi-factor";
@@ -104,4 +104,57 @@ test("a rule that does not know the receipt still signs people in, and so do sig
   // A receipt of the wrong form is refused before anything is looked up.
   for (const browserReceipt of ["short", 7, null, ["R".repeat(43)]])
     assert.equal((await service("finish", { state: under.state, browserReceipt })).status, 403);
+});
+
+test("the receipt counts wherever Auth0 puts the parameters of its /continue address", async t => {
+  const w = world(t), at = w.products.portal;
+  for (const place of [
+    (state, receipt) => ({ query: { state, onesa_browser_receipt: receipt }, body: {} }),
+    (state, receipt) => ({ query: {}, body: { state, onesa_browser_receipt: receipt } }),
+    (state, receipt) => ({ query: { state, onesa_browser_receipt: receipt }, body: { state, onesa_browser_receipt: receipt } }),
+    (state, receipt) => ({ query: { state }, body: { onesa_browser_receipt: receipt } }),
+  ]) {
+    const next = await w.begin({ ...at, session: undefined });
+    const { back } = await w.enter(await w.open(next));
+    refused(await next.finish(undefined, { request: place(next.state, "R".repeat(43)) }));
+    assert.deepEqual((await next.finish(undefined, { request: place(next.state, back.receipt) })).denials, []);
+  }
+});
+
+const role = (product, name, status) => w => w.admin.change({ kind: "grant", product, role: name, status });
+const inAccount = (w, path, values = {}) => {
+  w.store.run("INSERT INTO sessions VALUES(?,?,'csrf',?,?)", digest("account-cookie"), w.admin.id, Date.now() + 600000, Date.now());
+  return w.call(path, "POST", new URLSearchParams({ csrf: "csrf", ...values }).toString(),
+    { cookie: "__Host-onesa-session=account-cookie", origin });
+};
+for (const [name, withdraw, restore] of [
+  ["a suspended account that is restored", w => w.admin.change({ kind: "status", status: "suspended" }),
+    w => w.admin.change({ kind: "status", status: "active" })],
+  ["a role that is removed and given back", role("drone", "administrator", "revoked"), role("drone", "administrator", "active")],
+  ["a replaced authenticator", w => w.store.run("UPDATE account_authenticators SET ciphertext='another' WHERE id=?", w.admin.id)],
+  ["a removed trusted browser", w => inAccount(w, "/account/trusted-browsers/remove",
+    { browser: w.store.one("SELECT ref FROM trusted_browsers WHERE id=?", w.admin.id).ref })],
+  ["Sign out everywhere", w => inAccount(w, "/account/sign-out-everywhere")],
+]) test(name + " ends a code step that is verified but not yet finished", async t => {
+  const w = world(t), at = w.products.drone;
+  const other = w.person("auth0|other", { drone: "administrator" });
+  await w.signIn(at);
+  const { trusted } = await w.signIn({ ...at, session: "second-session" }, { trust: true });
+  // Whoever holds the trusted browser lets it do the step, but waits with
+  // the way back to Auth0. Somebody else is in the middle of a sign-in too.
+  const held = await w.begin({ ...at, session: "session-of-the-held-sign-in" }), { back } = await w.open(held, trusted);
+  assert.ok(back.receipt);
+  const theirs = await w.begin({ ...at, who: other, session: "session-of-the-other" });
+  const step = await w.enter(await w.open(theirs));
+  const waiting = await w.begin({ ...at, session: "session-without-a-code-yet" });
+  assert.ok(waiting.address);
+  const answer = await withdraw(w);
+  if (answer instanceof Response) assert.equal(answer.status, 303);
+  assert.deepEqual(w.store.all("SELECT id FROM pasofi_authenticator_flows WHERE verified_at IS NOT NULL").map(row => row.id), [other.id]);
+  assert.equal(w.store.one("SELECT count(*) AS n FROM pasofi_authenticator_flows WHERE verified_at IS NULL").n, 1, "a step without a code stays");
+  restore?.(w);
+  refused(await held.finish(back.receipt));
+  assert.equal(w.store.one("SELECT count(*) AS n FROM staff_factor_sessions WHERE session_hash=?",
+    digest("auth0-session:session-of-the-held-sign-in")).n, 0, "no code is remembered for it");
+  assert.deepEqual((await theirs.finish(step.back.receipt)).denials, [], "nobody else is affected");
 });

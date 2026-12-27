@@ -73,8 +73,8 @@ export function signInWorld(t, resources, path = ":memory:") {
       address: answer.redirects.length ? codePath + "?" + new URLSearchParams({ ticket: answer.redirects[0].ticket, state }) : null,
       // Auth0 takes any browser that comes back with the right state, and
       // replaces the request's parameters with the ones of /continue.
-      finish: (receipt, changes = {}) => run("onContinuePostLogin", { ...started, ...changes,
-        request: { query: { state, ...(receipt === undefined ? {} : { onesa_factor_receipt: receipt }) }, body: {} } }) };
+      finish: (receipt, changes = {}) => run("onContinuePostLogin", { ...started,
+        request: { query: { state, ...(receipt === undefined ? {} : { onesa_browser_receipt: receipt }) }, body: {} }, ...changes }) };
   }
   // The address a finished code page sends its browser to.
   function returned(html) {
@@ -82,7 +82,7 @@ export function signInWorld(t, resources, path = ":memory:") {
     if (!target) return null;
     const url = new URL(target);
     assert.equal(url.origin + url.pathname, issuer + "continue");
-    return { state: url.searchParams.get("state"), receipt: url.searchParams.get("onesa_factor_receipt") ?? undefined };
+    return { state: url.searchParams.get("state"), receipt: url.searchParams.get("onesa_browser_receipt") ?? undefined };
   }
   // A browser opens the code page, with its trusted-browser cookie if it has one.
   async function openPage(transaction, trusted) {
