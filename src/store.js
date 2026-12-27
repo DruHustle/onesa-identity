@@ -377,14 +377,17 @@ export function openStore(path, { existingOnly = false } = {}) {
     db.exec("ROLLBACK");
     throw error;
   }
-  // Trust in a browser, and a code step that is verified but not yet finished,
-  // end whenever the account's access or authenticator changes, whichever code
-  // path makes the change: the authenticator is replaced or removed, the
-  // account stops being active, a role or grant is reduced or removed, or a
-  // registration or staff request is revoked or rejected. Retention's
-  // carried-forward entries change nothing. A step without a code yet stays:
-  // it needs the current authenticator or a browser that is still trusted.
-  for (const [table, only] of [["trusted_browsers", ""], ["pasofi_authenticator_flows", " AND verified_at IS NOT NULL"]]) db.exec(`
+  // Trust in a browser, an authenticator code remembered for a sign-in, and a
+  // code step that is verified but not yet finished, end whenever the account's
+  // access or authenticator changes, whichever code path makes the change: the
+  // authenticator is replaced or removed, the account stops being active, a
+  // role or grant is reduced or removed, or a registration or staff request is
+  // revoked or rejected. Retention's carried-forward entries change nothing. A
+  // step without a code yet stays: it needs the current authenticator or a
+  // browser that is still trusted. An earlier version of this service works
+  // with these triggers in place: it only finds fewer rows.
+  for (const [table, only] of [["trusted_browsers", ""], ["staff_factor_sessions", ""],
+    ["pasofi_authenticator_flows", " AND verified_at IS NOT NULL"]]) db.exec(`
     CREATE TRIGGER IF NOT EXISTS ${table}_authenticator_replaced
       AFTER UPDATE OF ciphertext ON account_authenticators WHEN NEW.ciphertext IS NOT OLD.ciphertext
       BEGIN DELETE FROM ${table} WHERE id=NEW.id${only}; END;

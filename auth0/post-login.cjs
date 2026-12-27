@@ -312,6 +312,22 @@ function authSessionId(event) {
   const id = event.session?.id;
   return typeof id === "string" && id.length >= 8 && id.length <= 512 ? id : undefined;
 }
+// Auth0 names no browser session when it renews an ordinary refresh token. The
+// confidential clients listed here get the session of their own sign-in in the
+// ID token, keep it on their server and send it back with a renewal. It is only
+// a lookup key: Identity still needs a code this same person entered in that
+// session less than eight hours ago. Never list a public client: anybody can
+// send any value as one.
+const renewalSessionClients = new Map([["rvtdn6j5HU9UoOAtKqwwap0zScztP42a", "ai"]]);
+const renewalSessionClaim = "https://onesa.eu/session";
+function renewalSessionId(event) {
+  const body = event.request?.body || {};
+  const id = body.onesa_session;
+  const product = renewalSessionClients.get(event.client?.client_id);
+  return event.transaction?.protocol === "oauth2-refresh-token" && event.session?.id == null &&
+    product !== undefined && body.onesa_product === product &&
+    typeof id === "string" && /^[^\s\x00-\x1f\x7f-\x9f]{8,512}$/.test(id) ? id : undefined;
+}
 // A product asking for a fresh factor (step-up ACR, or forced re-authentication)
 // never reuses an earlier code.
 function freshFactorRequested(event) {
@@ -512,7 +528,7 @@ async function applyPolicy(event, api, continuing = false) {
         // session, for internal staff tools and products that opted in. A
         // refresh names the session its refresh token was issued in, if any.
         session: ["oidc-basic-profile", "oauth2-refresh-token"].includes(event.transaction?.protocol)
-          ? authSessionId(event) : undefined,
+          ? authSessionId(event) ?? renewalSessionId(event) : undefined,
         // A refresh has no redirect URI. An application that shares its API
         // audience names its product in the token request instead; Identity
         // accepts only a registered member product and the person's own grant.
@@ -579,25 +595,32 @@ async function applyPolicy(event, api, continuing = false) {
   // product role verifies with Identity's authenticator during sign-in.
   const localProductFactor = decision.require_mfa === true &&
     event.transaction?.protocol === "oidc-basic-profile";
+  // A session sent by the client counts only for that client's own product.
+  const sentSession = decision.product === renewalSessionClients.get(event.client?.client_id) &&
+    renewalSessionId(event) !== undefined;
+  // For these products a remembered code serves renewals only. It ends when the
+  // password changes, because Auth0 keeps refresh tokens valid then.
+  const renewalOnly = [...renewalSessionClients.values()].includes(decision.product);
   // Identity returns factor_time only for an internal staff tool or a product
   // that opted in (factor_session), never for a platform administrator, and
   // only for a code entered in this same Auth0 session.
   const rememberedFactor = !continuing && !farmerFactor && decision.require_mfa === true &&
     decision.platform_administrator !== true &&
     (staffTools.includes(decision.product) || decision.factor_session === true) &&
-    authSessionId(event) !== undefined &&
+    (authSessionId(event) !== undefined || sentSession) &&
+    !(renewalOnly && passwordChangedAt(event) > decision.factor_time * 1000) &&
     // A step-up sign-in asks for a new code; a refresh cannot ask for one.
     (event.transaction?.protocol === "oauth2-refresh-token" || !freshFactorRequested(event)) &&
     Number.isSafeInteger(decision.factor_time) && decision.factor_time > 0 &&
     decision.factor_time <= now && now - decision.factor_time < staffFactorSession;
-  const sessionFactor = rememberedFactor && localProductFactor;
+  const sessionFactor = rememberedFactor && localProductFactor && !renewalOnly;
   // A refresh keeps the session's code for its eight hours, so administrators
   // stay signed in; the product asks for a fresh code before sensitive changes.
   // PasoFi renews its staff sessions by its own rules.
   const refreshFactor = rememberedFactor && !pasoFiRenewal &&
     event.transaction?.protocol === "oauth2-refresh-token";
   if (event.transaction?.protocol === "oauth2-refresh-token" && decision.require_mfa === true)
-    console.log("onesa refresh: session " + (authSessionId(event) ? "named" : "absent") +
+    console.log("onesa refresh: session " + (authSessionId(event) ? "named" : sentSession ? "sent" : "absent") +
       ", factor " + (refreshFactor ? "kept" : "missing"));
   if ((sessionFactor || refreshFactor) && decision.factor_time > mfaTime) mfaTime = decision.factor_time;
   if (!farmerFactor && (continuing || (localProductFactor && !sessionFactor &&
@@ -638,6 +661,9 @@ async function applyPolicy(event, api, continuing = false) {
       }
       if (!Number.isSafeInteger(proof.mfaTime) || proof.mfaTime > now || now - proof.mfaTime >= 300) return deny();
       mfaTime = proof.mfaTime;
+      // The exact value Identity just remembered this code under, if it does.
+      if (body.session && decision.product === renewalSessionClients.get(event.client?.client_id))
+        api.idToken.setCustomClaim(renewalSessionClaim, body.session);
     } catch {
       return deny();
     }

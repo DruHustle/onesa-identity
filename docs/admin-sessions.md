@@ -7,7 +7,7 @@ stores only a hash of the session ID, and keeps the code for eight hours. A
 product in the factor-session set uses that remembered code twice:
 
 - A later sign-in in the same session reuses the code, so no new code is
-  needed.
+  needed. Onesa AI is the exception: see "Onesa AI: renewals only".
 - A refresh-token exchange keeps the code, so the person stays signed in.
 
 Each new access token carries `mfa_time`: the real time of that code, never a
@@ -143,23 +143,116 @@ and never look at the cookie.
 
 - Eight hours after it was entered. A fresh code in the same session starts a
   new eight hours.
-- At once for every session of the account, when an administrator resets the
-  account's authenticator, or the account is deleted.
-- When the account is suspended or the role is removed. Identity then
-  returns no decision, so the refresh is refused.
-- In another browser or device, or after signing out and in again. That is
-  another Auth0 session, which needs its own code.
-- When a refresh names no session at all.
+- At once for every session of the account (database triggers, whatever code
+  makes the change), when:
+  - the authenticator is replaced by its owner, or reset or removed by an
+    administrator;
+  - the account is suspended, rejected or deleted;
+  - a role is changed or removed, a product administrator role is removed, or a
+    registration, administrator or staff request is revoked or rejected;
+  - the person removes a trusted browser, or uses **Sign out everywhere**.
+
+  Restoring the account or the role later does not bring the code back.
+- While the account is suspended or the role is missing, Identity also returns
+  no decision, so a refresh is refused in any case.
+- In another browser or device, or after Auth0 ended the session and the person
+  signed in again. That is another Auth0 session, which needs its own code.
+- When a refresh names no session. Auth0 names none when it renews an ordinary
+  refresh token, so only Onesa AI's refreshes, which name their own, keep a code
+  today.
+
+A changed password does not remove remembered codes. It ends trusted browsers,
+Auth0 ends its own sessions, and Onesa AI's refreshes are refused (below).
+
+**Two people, one browser.** Identity keeps one code for each Auth0 session,
+together with the person who entered it. Auth0 can keep the same session when
+somebody else signs in in that browser. The later person's code then replaces
+the earlier one: the earlier person is asked again, or signed out of Onesa AI at
+the next refresh. Nobody can use the other person's code. Test with a second
+account only in a separate browser profile.
 
 Platform administrators get no remembered code. They verify at every
 sign-in, and their refreshes are refused. PasoFi renews staff sessions by its
 own rules, which are unchanged.
 
-For each privileged refresh, the post-login Action logs one line that names
-no person: `onesa refresh: session named|absent, factor kept|missing`.
-Auth0 does not promise `event.session.id` during a refresh on every plan.
-If the log says `session absent`, refreshes still end after five minutes,
-while sign-in reuse keeps working.
+For each privileged refresh, the post-login Action logs one line of fixed
+words, never a name or a session:
+`onesa refresh: session named|sent|absent, factor kept|missing`. `named` means
+Auth0 named the session, `sent` that Onesa AI's server did, `absent` that
+nobody did. After `absent`, refreshes still end after five minutes, while
+sign-in reuse keeps working.
+
+## Onesa AI: renewals only
+
+Onesa AI's server keeps an administrator signed in for the eight hours of one
+code, although Auth0 names no session at a refresh:
+
+1. At a sign-in with a code through Onesa AI's confidential client, the Action
+   puts the session it just gave Identity into the ID token, as the claim
+   `https://onesa.eu/session`. No other client or product gets this claim. It is
+   not the ID token's `sid`, and nothing may rely on the two being equal.
+2. The AI server keeps it in its encrypted sign-in record, for administrators
+   only, and carries it through every renewal. It never reaches a browser, the
+   phone app or a log.
+3. At an administrator's renewal the server sends it as the form field
+   `onesa_session`, next to `onesa_product=ai`.
+4. The Action uses that field only on a refresh, only when Auth0 named no
+   session itself, only for the clients in `renewalSessionClients`
+   (`auth0/post-login.cjs`) with their own product, and only as a string of 8
+   to 512 characters without spaces or control characters. Anything else is
+   refused as before. **Never list a public client:** anybody can send any
+   value as one.
+
+The value is a lookup key, not a proof. Identity still needs a code by the same
+person in that session, less than eight hours old. A refresh writes nothing, so
+the eight hours always count from the code. A new code for another product in the
+same browser session gives the refreshed tokens its later time; the AI session
+still ends when its own sign-in's eight hours are over.
+
+Three rules hold only for Onesa AI:
+
+- **A new sign-in always shows the code step** (or passes it in a trusted
+  browser). Signing out of Onesa AI does not always end the Auth0 session, and
+  the next person at that computer must not become administrator.
+- **A password changed after the code ends the refreshes.** Auth0 keeps refresh
+  tokens valid after a password change.
+- **The refreshes work only with `factorSession: true`** on the AI entry. That
+  is the on/off switch. Without it, administrators sign in again after about
+  four minutes, and the log says `session sent, factor missing`. Never set
+  `platformAdmin` on that entry: platform administrators get no remembered code.
+
+A code entered for Onesa AI also counts at sign-ins to the staff tools and to
+other products in the set, in the same browser session, as with any of them.
+
+### What each sign-out ends
+
+| Action | Onesa AI administrator session | Remembered codes | Auth0 session |
+| --- | --- | --- | --- |
+| Sign out in Onesa AI | Ends at once in this browser. A phone app approved from it stays signed in. | Stay, but no longer help Onesa AI. | Ends only if the AI server's browser sign-out is on and the person confirms at Auth0. |
+| Sign out in Company Portal, Onesa Account or another product | **Goes on, for up to eight hours from its code** | Stay | Ends, where that product ends it |
+| Sign out everywhere (Onesa Account) | Ends at the next refresh, within about five minutes | All gone | Ends in this browser only, if `AUTH0_LOGOUT_ENABLED` is on |
+| Remove a trusted browser (Onesa Account) | Ends at the next refresh, on every device | All gone | Goes on |
+| Change the password | Ends at the next refresh | Stay, but no longer help Onesa AI | Auth0 ends it |
+| Replace or reset the authenticator, suspend the account, change a role | Ends at the next refresh | All gone | Goes on |
+
+Known limits, accepted for now: Onesa AI has no idle limit for administrators,
+and signing out of another product does not sign them out of Onesa AI. On a
+shared computer, sign out in Onesa AI itself.
+
+### Release and undo
+
+- **Identity first.** It adds the triggers at start-up to the existing database
+  and forgets no code by starting. An older version works with them in place.
+- **The Action and the AI server** can follow in either order. An older AI
+  server ignores the claim; an older Action ignores the field.
+- **Then `factorSession: true`** on the AI entry. Before that, an administrator's
+  refresh must already log `session sent, factor missing`.
+- After publishing the Action, also check a **refresh**, not only sign-ins: an
+  ordinary user in a product that refreshes, and a PasoFi staff session, each
+  more than five minutes after signing in.
+- To undo, remove `factorSession` first. Administrators then sign in again after
+  about four minutes, as before. The Action, the AI server and Identity can be
+  undone after that, each alone.
 
 ## What a product must do before it joins
 
@@ -197,4 +290,6 @@ while sign-in reuse keeps working.
 5. **Join.** Ask the Identity readiness session to set
    `"factorSession": true` on the product's entry in `RESOURCE_CLIENTS_JSON`.
    For a product that shares an audience, set it on the product's own member
-   entry. Try it on staging first.
+   entry. Try it on staging first. The entry alone gives sign-in reuse; keeping
+   the code through refreshes also needs a named session, as Onesa AI's server
+   sends it.
