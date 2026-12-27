@@ -986,7 +986,7 @@ export function createApp(store, env, client = authClient(env)) {
       if (!authenticator || !compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
       const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce, redirectUri, session,
-        trust, passwordChangedAt } = await req.json();
+        trust, passwordChangedAt, bindBrowser, browserReceipt } = await req.json();
       const resource = resourceFor(audience, redirectUri);
       const actor = typeof subject === "string" && subject.length <= 512 && store.lookup(env.issuer, subject);
       if (!actor || actor.status !== "active" || !resource?.clients.includes(clientId))
@@ -1014,11 +1014,14 @@ export function createApp(store, env, client = authClient(env)) {
         // shared computers. Someone with no PasoFi staff role is never offered it.
         context.trust = trust === "sign-in" && !farmerFactor && (resource.product !== "pasofi" ||
           (currentProductDecision(actor, resource)?.roles ?? []).some(role => pasofiTrustRoles.has(role)));
+        // This Action returns the browser's receipt, so the step may insist on it.
+        context.bindBrowser = bindBrowser === true;
         return Response.json({ ticket: authenticator.startPasoFi(actor.id, clientId, audience, now, continuation, allowEnrollment, context) });
       }
-      if ((receipt !== undefined && (typeof receipt !== "string" || !/^[\w-]{43}$/.test(receipt))) ||
+      if ([receipt, browserReceipt].some(value => value !== undefined && (typeof value !== "string" || !/^[\w-]{43}$/.test(value))) ||
           typeof state !== "string" || !/^[\w.~\-]{16,1024}$/.test(state))
         return new Response(null, { status: 403 });
+      context.browserReceipt = browserReceipt;
       const proof = authenticator.finishPasoFi(actor.id, clientId, audience, state, receipt, now, context);
       if (!proof) return new Response(null, { status: 403 });
       // Internal staff tools, and products that opted in, reuse this code for
@@ -1060,10 +1063,11 @@ export function createApp(store, env, client = authClient(env)) {
       // works once. A click while the automatic return is still loading opens
       // it a second time, and Auth0's error page then replaces the app's
       // answer. The link stays hidden until the automatic return has had ten
-      // seconds.
-      const returning = (state, status, cookies) => {
+      // seconds. The receipt in it shows that this browser did the code step.
+      const returning = ({ state, browserReceipt }, status, cookies) => {
         const next = new URL("/continue", env.issuer);
         next.searchParams.set("state", state);
+        if (browserReceipt) next.searchParams.set("onesa_factor_receipt", browserReceipt);
         const response = page("Returning to " + productName,
           '<p role="status">' + esc(status) + '</p>' +
           '<div class="fallback"><p class="muted">Still on this page?</p>' +
@@ -1078,7 +1082,7 @@ export function createApp(store, env, client = authClient(env)) {
       // once, without a code.
       if (method === "GET" && flow.trustEligible) {
         const trusted = authenticator.completeTrusted(browser, readCookie(req, "trusted-browser"), now);
-        if (trusted) return returning(trusted.state,
+        if (trusted) return returning(trusted,
           "You trusted this browser, so you don’t need a code. Taking you back to " + productName + ".", []);
       }
       if (!flow.enrolled && !flow.setupKey) {
@@ -1109,7 +1113,7 @@ export function createApp(store, env, client = authClient(env)) {
             const token = authenticator.trustBrowser(outcome.id, browserLabel(req.headers.get("user-agent")), now);
             if (token) trustCookies.push(trustedBrowserCookie([token, ...trustedBrowserTokens(readCookie(req, "trusted-browser"))]));
           }
-          if (!outcome.receipt) return returning(outcome.state,
+          if (!outcome.receipt) return returning(outcome,
             (trustCookies.length ? "Your authenticator was verified, and this browser is trusted for 30 days. "
               : "Your authenticator was verified. ") + "Taking you back to " + productName + ".", trustCookies);
           const response = page("Authenticator verified",

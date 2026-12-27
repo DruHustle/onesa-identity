@@ -147,7 +147,7 @@ test("PasoFi customer entry receives only customer access, even for an administr
 });
 
 test("interactive PasoFi staff sign-in requires the one-use Authenticator continuation", async t => {
-  const ticket = "A".repeat(43), state = "original-provider-state-a";
+  const ticket = "A".repeat(43), state = "original-provider-state-a", browserReceipt = "R".repeat(43);
   let consumed = false;
   let allowEnrollment = true;
   t.mock.method(globalThis,"fetch",async (url, options) => {
@@ -160,10 +160,11 @@ test("interactive PasoFi staff sign-in requires the one-use Authenticator contin
     assert.equal(body.audience,"https://api.portal.onesa.test");
     if(location.pathname.endsWith("/start")) {
       assert.equal(body.continuation, "state");
+      assert.equal(body.bindBrowser, true);
       assert.equal(body.allowEnrollment, allowEnrollment);
       return Response.json({ticket});
     }
-    if(consumed || body.receipt!==undefined || body.state!==state)return new Response(null,{status:403});
+    if(consumed || body.receipt!==undefined || body.browserReceipt!==browserReceipt || body.state!==state)return new Response(null,{status:403});
     consumed=true;
     return Response.json({mfaTime:Math.floor(Date.now()/1000)});
   });
@@ -175,7 +176,7 @@ test("interactive PasoFi staff sign-in requires the one-use Authenticator contin
   await policy.onExecutePostLogin(f.event,f.api);
   assert.deepEqual(redirects,[["https://identity.onesa.test/account/pasofi-authenticator",{query:{ticket}}]]);
   assert.deepEqual(f.claims,{});
-  f.event.request.query={state};
+  f.event.request.query={state,onesa_factor_receipt:browserReceipt};
   await policy.onContinuePostLogin(f.event,f.api);
   assert.equal(f.claims[ns+"products"][0],"pasofi");
   assert.ok(f.claims[ns+"mfa_time"]);

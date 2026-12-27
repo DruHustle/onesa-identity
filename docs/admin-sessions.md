@@ -18,6 +18,64 @@ Documents, and Security. Any other product joins once it is ready, as
 described below. Until then nothing changes for it: Auth0 refuses its admin
 refreshes, so administrators sign in again after five minutes.
 
+## The code step belongs to one browser
+
+The rule sends the browser to the code page with a ticket and Auth0's `state`.
+Both are in the address, so whoever started the sign-in knows them. Without
+more proof, someone who knows only the password could send that address to an
+administrator, let the administrator finish the step (a trusted browser even
+finishes it without a code) and then continue in their own browser.
+
+So the step ends with a one-time receipt:
+
+1. The Action asks for it at `/internal/pasofi-authenticator/start`
+   (`bindBrowser: true`).
+2. When the step is finished (typed code, backup code, first set-up or trusted
+   browser), Identity makes a random receipt, stores only its hash with the
+   pending step, and adds it as `onesa_factor_receipt` to the address that
+   leads that browser back to Auth0's `/continue`.
+3. The Action passes it to `/finish` as `browserReceipt`. Without the matching
+   receipt Identity refuses. A refused try uses nothing up, so the right
+   browser can still finish.
+
+This holds for every sign-in with a code: staff tools, product administrators,
+PasoFi staff, Farmer's sensitive actions and the phone apps, whose code page
+and return to Auth0 happen in the same system browser.
+
+It does not help against someone who talks an administrator into reading a code
+out or typing it into a false page. It also relies on Auth0 not finishing a
+sign-in in a browser that did not start it. Auth0 does not document this;
+users report that `/continue` answers 401 there. If it did finish, the
+tokens would still go to the administrator's browser, but Identity would
+remember the code for the other person's Auth0 session, and a staff tool
+would accept it there. The third check below covers this.
+
+**Release order.** The Action asks for the receipt anew for each sign-in, so
+neither part has to wait for the other, and there is no setting to switch.
+Identity first and the Action second is the natural order; the protection
+starts with the Action.
+
+| Identity | Action | What happens |
+| --- | --- | --- |
+| new | old | No receipt is asked for, given or needed. As before. |
+| old | new | Identity ignores the new fields. As before. |
+| new | new | The receipt is required. |
+
+Either part can be undone alone and in any order. A sign-in already on the
+code page keeps the way it was started. The only exception is a sign-in
+started by the new Action and continued by the old one, in the minutes after
+the Action was undone: it is refused once, and the person signs in again.
+
+Check right after publishing the Action, and undo it at once if the first one
+fails (that would mean Auth0 does not pass the receipt on):
+
+1. A staff sign-in with a code, and one in a trusted browser.
+2. A PasoFi staff sign-in.
+3. Start a sign-in to Internal Documents in one browser, open the code page's
+   address in a second browser profile and enter the code there. Neither may
+   end signed in. Then start the sign-in again in the first browser: it must
+   ask for a code.
+
 ## Trusted browsers (30 days)
 
 On the code page of an ordinary product sign-in, the person may tick

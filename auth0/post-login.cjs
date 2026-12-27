@@ -347,6 +347,13 @@ function passwordChangedAt(event) {
   const changed = Date.parse(event.user?.last_password_reset ?? "");
   return Number.isSafeInteger(changed) && changed > 0 ? changed : undefined;
 }
+// Identity gives the browser that did the code step a one-time receipt in the
+// address back to Auth0. Passing it on shows that the same browser continues,
+// so a code step finished in somebody else's browser is worth nothing.
+function browserReceipt(event) {
+  const receipt = event.request?.query?.onesa_factor_receipt;
+  return typeof receipt === "string" && /^[\w-]{43}$/.test(receipt) ? receipt : undefined;
+}
 function farmerMfaRequested(event, continuing) {
   const transaction = event.transaction || {};
   const requested = Array.isArray(transaction.acr_values) ? transaction.acr_values
@@ -388,6 +395,7 @@ async function farmerMfaProof(event, api, policyOrigin, policyKey, audience, con
     // This purpose uses the existing server-held state continuation only.
     if (typeof body.state !== "string" || event.request?.body?.onesa_factor_receipt !== undefined)
       throw Error("Farmer continuation unavailable");
+    body.browserReceipt = browserReceipt(event);
   } else {
     // Primitive transaction metadata survives the provider redirect. Browser
     // return parameters cannot replace the original intent, nonce or time.
@@ -395,6 +403,7 @@ async function farmerMfaProof(event, api, policyOrigin, policyKey, audience, con
     api.transaction.setMetadata("onesa_farmer_mfa_nonce", nonce);
     api.transaction.setMetadata("onesa_farmer_mfa_started", started);
     body.continuation = "state";
+    body.bindBrowser = true;
     body.allowEnrollment = (event.authentication?.methods || []).some(method => {
       const authenticated = Date.parse(method.timestamp);
       return method.name === "pwd" && authenticated <= started && started - authenticated <= 300000;
@@ -601,8 +610,10 @@ async function applyPolicy(event, api, continuing = false) {
       body.receipt = event.request?.body?.onesa_factor_receipt;
       body.state = event.request?.query?.state ?? event.request?.body?.state;
       if ((body.receipt !== undefined && typeof body.receipt !== "string") || typeof body.state !== "string") return deny();
+      body.browserReceipt = browserReceipt(event);
     } else {
       body.continuation = "state";
+      body.bindBrowser = true;
       body.allowEnrollment = (event.authentication?.methods || []).some(method => {
         const authenticated = Date.parse(method.timestamp);
         return method.name === "pwd" && authenticated <= Date.now() && Date.now() - authenticated <= 300000;

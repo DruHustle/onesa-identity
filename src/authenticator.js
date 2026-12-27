@@ -211,9 +211,10 @@ export function accountAuthenticator(store, key) {
       const enrollment = mode === "state" && allowEnrollment === true &&
         !store.one("SELECT 1 FROM account_authenticators WHERE id=?", id) ? seal(randomBytes(20), id) : null;
       store.run("DELETE FROM pasofi_authenticator_flows WHERE expires<=?", now);
-      store.run(`INSERT INTO pasofi_authenticator_flows(ticket_hash,id,client,audience,expires,continuation,enrollment,product,purpose,nonce,trust_eligible)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?)`, digest(ticket), id, client, audience, now + validity, mode, enrollment,
-      context.product ?? null, context.purpose ?? null, context.nonce ?? null, context.trust === true ? 1 : 0);
+      store.run(`INSERT INTO pasofi_authenticator_flows(ticket_hash,id,client,audience,expires,continuation,enrollment,product,purpose,nonce,trust_eligible,browser_bound)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, digest(ticket), id, client, audience, now + validity, mode, enrollment,
+      context.product ?? null, context.purpose ?? null, context.nonce ?? null, context.trust === true ? 1 : 0,
+      mode === "state" && context.bindBrowser === true ? 1 : 0);
       return ticket;
     },
     bindPasoFi(ticket, state, now) {
@@ -238,7 +239,7 @@ export function accountAuthenticator(store, key) {
     },
     verifyPasoFi(browser, code, now) {
       return store.atomic(() => {
-        const flow = store.one(`SELECT f.id,f.state,f.product,f.purpose,f.continuation,f.enrollment,f.attempts,f.trust_eligible,
+        const flow = store.one(`SELECT f.id,f.state,f.product,f.purpose,f.continuation,f.enrollment,f.attempts,f.trust_eligible,f.browser_bound,
           p.ciphertext,p.last_counter,l.failures
           FROM pasofi_authenticator_flows f LEFT JOIN account_authenticators p ON p.id=f.id
           JOIN accounts a ON a.id=f.id AND a.status='active'
@@ -257,6 +258,7 @@ export function accountAuthenticator(store, key) {
           return {status:"invalid"};
         }
         const receipt = flow.continuation === "receipt" ? secret() : null;
+        const browserReceipt = flow.browser_bound === 1 ? secret() : null;
         if (approved === "backup") { /* the code is spent; the app's counter is unchanged */ }
         else if (flow.ciphertext)
           store.run("UPDATE account_authenticators SET last_counter=? WHERE id=?", approved, flow.id);
@@ -266,12 +268,12 @@ export function accountAuthenticator(store, key) {
         }
         store.run("DELETE FROM account_authenticator_limits WHERE id=?", flow.id);
         store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,receipt_hash=?,enrollment=NULL WHERE browser_hash=?",
-          now, receipt ? digest(receipt) : null, digest(browser));
+          now, receipt || browserReceipt ? digest(receipt ?? browserReceipt) : null, digest(browser));
         // A browser can be trusted after a code from the app already set up,
         // never after a first setup or a backup code (a lost phone).
         const trustable = flow.trust_eligible === 1 && flow.purpose === null &&
           Boolean(flow.ciphertext) && approved !== "backup";
-        return {status:"verified",state:flow.state,receipt,trustable,id:flow.id};
+        return {status:"verified",state:flow.state,receipt,browserReceipt,trustable,id:flow.id};
       });
     },
     // A new trusted browser for this account and its current authenticator.
@@ -300,7 +302,7 @@ export function accountAuthenticator(store, key) {
     // verification time is now, the moment the trusted browser was checked.
     completeTrusted(browser, tokens, now) {
       return store.atomic(() => {
-        const flow = store.one(`SELECT f.id,f.state,f.trust_eligible,f.purpose,f.continuation FROM pasofi_authenticator_flows f
+        const flow = store.one(`SELECT f.id,f.state,f.trust_eligible,f.purpose,f.continuation,f.browser_bound FROM pasofi_authenticator_flows f
           JOIN accounts a ON a.id=f.id AND a.status='active'
           JOIN account_authenticators p ON p.id=f.id
           WHERE f.browser_hash=? AND f.expires>? AND f.verified_at IS NULL`, digest(browser), now);
@@ -308,9 +310,10 @@ export function accountAuthenticator(store, key) {
         const trusted = trustedToken(flow.id, tokens, now);
         if (!trusted) return null;
         store.run("UPDATE trusted_browsers SET last_used_at=? WHERE token_hash=?", now, trusted);
-        store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,enrollment=NULL,trusted_by=? WHERE browser_hash=?",
-          now, trusted, digest(browser));
-        return { state: flow.state };
+        const browserReceipt = flow.browser_bound === 1 ? secret() : null;
+        store.run("UPDATE pasofi_authenticator_flows SET verified_at=?,receipt_hash=?,enrollment=NULL,trusted_by=? WHERE browser_hash=?",
+          now, browserReceipt ? digest(browserReceipt) : null, trusted, digest(browser));
+        return { state: flow.state, browserReceipt };
       });
     },
     trustedBrowsers(id, now) {
@@ -350,12 +353,17 @@ export function accountAuthenticator(store, key) {
         WHERE session_hash=? AND id=? AND verified_at>? AND verified_at<=?`,
       sessionHash(session), id, now - staffFactorSession, now)?.verified_at;
     },
+    // A bound flow finishes only with the receipt that the browser took back
+    // from the code step. Whoever started the sign-in in another browser never
+    // sees it. A refused try leaves the flow open for the right browser.
     finishPasoFi(id, client, audience, state, receipt, now, context = {}) {
       const receiptHash = receipt ? digest(receipt) : null;
+      const browserHash = context.browserReceipt ? digest(context.browserReceipt) : null;
       return store.one(`DELETE FROM pasofi_authenticator_flows WHERE id=? AND client=? AND audience=?
-        AND state=? AND ((continuation='state' AND ? IS NULL) OR (continuation='receipt' AND receipt_hash=?))
+        AND state=? AND ((continuation='state' AND ? IS NULL AND (browser_bound=0 OR receipt_hash=?))
+          OR (continuation='receipt' AND receipt_hash=?))
         AND purpose IS ? AND nonce IS ? AND verified_at>? AND expires>? RETURNING verified_at`,
-      id, client, audience, state, receiptHash, receiptHash, context.purpose ?? null, context.nonce ?? null, now-validity, now);
+      id, client, audience, state, receiptHash, browserHash, receiptHash, context.purpose ?? null, context.nonce ?? null, now-validity, now);
     },
   };
 }

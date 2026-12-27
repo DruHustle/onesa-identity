@@ -258,6 +258,9 @@ export function openStore(path, { existingOnly = false } = {}) {
       if (!columns.has(column)) db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN " + column + " TEXT");
     if (!columns.has("trust_eligible"))
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN trust_eligible INTEGER NOT NULL DEFAULT 0");
+    // Set only on a flow whose Action hands back the browser's one-time receipt.
+    if (!columns.has("browser_bound"))
+      db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN browser_bound INTEGER NOT NULL DEFAULT 0");
     // Set only on a flow started to replace an authenticator, after a fresh code.
     if (!all("PRAGMA table_info(account_authenticator_flows)").some(row => row.name === "replacement"))
       db.exec("ALTER TABLE account_authenticator_flows ADD COLUMN replacement INTEGER NOT NULL DEFAULT 0");
