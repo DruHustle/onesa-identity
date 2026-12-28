@@ -1803,7 +1803,7 @@ test("PasoFi staff can enroll during app sign-in and return without a browser re
   assert.match(returnPage, /<div class="fallback">[^]*?Continue to PasoFi<\/a><\/div>/);
   assert.match(returnPage, /\.fallback \{ visibility: hidden; animation: reveal-fallback 0s 10s forwards; \}/);
   assert.equal(returnPage.match(/\/continue\?state=/g).length, 2);
-  assert.doesNotMatch(returnPage, /onesa_factor_receipt/);
+  assert.doesNotMatch(returnPage, /onesa_(factor|browser)_receipt/);
   assert.equal((await service("finish", { state: state + "-wrong" })).status, 403);
   assert.equal((await service("finish", { state, receipt: "R".repeat(43) })).status, 403);
   assert.equal((await service("finish", { state })).status, 200);

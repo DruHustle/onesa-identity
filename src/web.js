@@ -5,7 +5,7 @@ import qrcode from "qrcode-generator";
 import { infrastructureEntry, isRegistrationEntry, launchKey, pasofiHotspotEntry, returnKey } from "./registration-returns.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import {
-  accountAuthenticator, backupCodeCount, backupCodeInput, validAuthSession,
+  accountAuthenticator, backupCodeCount, backupCodeInput,
   trustedBrowserLifetime, trustedBrowserTokens, trustedBrowserTokensPerCookie,
 } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
@@ -986,7 +986,7 @@ export function createApp(store, env, client = authClient(env)) {
       if (!authenticator || !compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
       const { subject, clientId, audience, receipt, state, continuation, allowEnrollment, purpose, nonce, redirectUri, session,
-        trust, passwordChangedAt } = await req.json();
+        trust, passwordChangedAt, bindBrowser, browserReceipt, renewalSession } = await req.json();
       const resource = resourceFor(audience, redirectUri);
       const actor = typeof subject === "string" && subject.length <= 512 && store.lookup(env.issuer, subject);
       if (!actor || actor.status !== "active" || !resource?.clients.includes(clientId))
@@ -1014,19 +1014,23 @@ export function createApp(store, env, client = authClient(env)) {
         // shared computers. Someone with no PasoFi staff role is never offered it.
         context.trust = trust === "sign-in" && !farmerFactor && (resource.product !== "pasofi" ||
           (currentProductDecision(actor, resource)?.roles ?? []).some(role => pasofiTrustRoles.has(role)));
+        // This Action returns the browser's receipt, so the step may insist on it.
+        context.bindBrowser = bindBrowser === true;
         return Response.json({ ticket: authenticator.startPasoFi(actor.id, clientId, audience, now, continuation, allowEnrollment, context) });
       }
-      if ((receipt !== undefined && (typeof receipt !== "string" || !/^[\w-]{43}$/.test(receipt))) ||
+      if ([receipt, browserReceipt].some(value => value !== undefined && (typeof value !== "string" || !/^[\w-]{43}$/.test(value))) ||
           typeof state !== "string" || !/^[\w.~\-]{16,1024}$/.test(state))
         return new Response(null, { status: 403 });
+      context.browserReceipt = browserReceipt;
       const proof = authenticator.finishPasoFi(actor.id, clientId, audience, state, receipt, now, context);
       if (!proof) return new Response(null, { status: 403 });
       // Internal staff tools, and products that opted in, reuse this code for
       // the rest of the same Auth0 browser session (eight hours at most). Every
       // other product still asks at each sign-in, because its own checks want
-      // proof under five minutes.
-      if (!farmerFactor && factorSession(resource) && validAuthSession(session))
-        authenticator.rememberStaffFactor(actor.id, session, proof.verified_at, now);
+      // proof under five minutes. The name the Action gave this one sign-in is
+      // remembered beside the browser session, for its own renewals.
+      if (!farmerFactor && factorSession(resource)) for (const name of [session, renewalSession])
+        authenticator.rememberStaffFactor(actor.id, name, proof.verified_at, now);
       return Response.json({ mfaTime: Math.floor(proof.verified_at / 1000) });
     }
     if (p === pasoFiFactorPath && ["GET", "POST"].includes(method)) {
@@ -1060,10 +1064,11 @@ export function createApp(store, env, client = authClient(env)) {
       // works once. A click while the automatic return is still loading opens
       // it a second time, and Auth0's error page then replaces the app's
       // answer. The link stays hidden until the automatic return has had ten
-      // seconds.
-      const returning = (state, status, cookies) => {
+      // seconds. The receipt in it shows that this browser did the code step.
+      const returning = ({ state, browserReceipt }, status, cookies) => {
         const next = new URL("/continue", env.issuer);
         next.searchParams.set("state", state);
+        if (browserReceipt) next.searchParams.set("onesa_browser_receipt", browserReceipt);
         const response = page("Returning to " + productName,
           '<p role="status">' + esc(status) + '</p>' +
           '<div class="fallback"><p class="muted">Still on this page?</p>' +
@@ -1078,7 +1083,7 @@ export function createApp(store, env, client = authClient(env)) {
       // once, without a code.
       if (method === "GET" && flow.trustEligible) {
         const trusted = authenticator.completeTrusted(browser, readCookie(req, "trusted-browser"), now);
-        if (trusted) return returning(trusted.state,
+        if (trusted) return returning(trusted,
           "You trusted this browser, so you don’t need a code. Taking you back to " + productName + ".", []);
       }
       if (!flow.enrolled && !flow.setupKey) {
@@ -1109,7 +1114,7 @@ export function createApp(store, env, client = authClient(env)) {
             const token = authenticator.trustBrowser(outcome.id, browserLabel(req.headers.get("user-agent")), now);
             if (token) trustCookies.push(trustedBrowserCookie([token, ...trustedBrowserTokens(readCookie(req, "trusted-browser"))]));
           }
-          if (!outcome.receipt) return returning(outcome.state,
+          if (!outcome.receipt) return returning(outcome,
             (trustCookies.length ? "Your authenticator was verified, and this browser is trusted for 30 days. "
               : "Your authenticator was verified. ") + "Taking you back to " + productName + ".", trustCookies);
           const response = page("Authenticator verified",
@@ -1918,10 +1923,12 @@ export function createApp(store, env, client = authClient(env)) {
       }
       if (p === signOutEverywherePath) {
         // Every Onesa account session of this person ends, every remembered
-        // code and trusted browser is forgotten, then this browser signs out.
+        // code, trusted browser and verified code step is forgotten, then this
+        // browser signs out.
         store.atomic(() => {
           const sessions = store.run("DELETE FROM sessions WHERE id=?", session.id).changes;
           store.run("DELETE FROM staff_factor_sessions WHERE id=?", session.id);
+          store.run("DELETE FROM pasofi_authenticator_flows WHERE id=? AND verified_at IS NOT NULL", session.id);
           const browsers = store.run("DELETE FROM trusted_browsers WHERE id=?", session.id).changes;
           store.audit(session.id, "signed-out-everywhere", session.id, { sessions, trustedBrowsers: browsers });
         });

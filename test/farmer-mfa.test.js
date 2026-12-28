@@ -71,10 +71,10 @@ function fixture(t, { existing = true, product = "farmer" } = {}) {
     };
     return { event, api, claims, idClaims, denials, redirects,
       execute: () => policy.onExecutePostLogin(event, api),
-      continue: state => {
+      continue: (state, receipt) => {
         // Auth0 replaces the request query on resumption. No browser-returned
         // nonce or max_age may substitute for the original transaction binding.
-        event.request = { query: { state } };
+        event.request = { query: { state, ...(receipt ? { onesa_browser_receipt: receipt } : {}) } };
         return policy.onContinuePostLogin(event, api);
       } };
   }
@@ -108,6 +108,8 @@ function setupKey(html) {
   return Buffer.from(bits.match(/[01]{8}/g).map(value => parseInt(value, 2)));
 }
 
+// The one-time receipt in the address that leads this browser back to Auth0.
+const receiptOf = html => html.match(/\/continue\?state=[\w-]+&amp;onesa_browser_receipt=([\w-]{43})"/)?.[1];
 async function verify(f, started, key, extraHeaders = {}) {
   const code = authenticatorCode(key, Math.floor(f.now() / 30000));
   return f.call(factorPath, "POST", new URLSearchParams({ csrf: started.csrf, code }).toString(),
@@ -127,8 +129,13 @@ test("existing Farmer access completes a fresh local factor and keeps its stable
   assert.equal(checked.status, 200);
   const returned = await checked.text();
   assert.match(returned, /Continue to Onesa Farmer/);
-  assert.doesNotMatch(returned, /onesa_factor_receipt/);
+  const receipt = receiptOf(returned);
+  assert.ok(receipt);
+  // Another browser that knows only the state gets nothing.
   await flow.continue(started.state);
+  assert.equal(flow.denials.splice(0).length, 1);
+  assert.deepEqual(flow.claims, {});
+  await flow.continue(started.state, receipt);
   assert.deepEqual(flow.denials, []);
   assert.deepEqual(flow.claims, {
     [ns + "user_id"]: f.actor.id, [ns + "products"]: ["farmer"], [ns + "roles"]: ["user"],
@@ -137,7 +144,7 @@ test("existing Farmer access completes a fresh local factor and keeps its stable
   assert.deepEqual(f.store.one("SELECT * FROM grants WHERE id=? AND product='farmer'", f.actor.id), before);
   const audit = f.store.one("SELECT detail FROM audit WHERE action='authenticator-enrolled' AND target=?", f.actor.id);
   assert.deepEqual(JSON.parse(audit.detail), { product: "farmer" });
-  assert.equal((await f.internal("finish", { state: started.state })).status, 403, "proof is consumed exactly once");
+  assert.equal((await f.internal("finish", { state: started.state, browserReceipt: receipt })).status, 403, "proof is consumed exactly once");
 
   const next = f.flow();
   next.event.authentication.methods.push({ name: "mfa", timestamp: new Date(f.now()).toISOString() });
@@ -145,10 +152,11 @@ test("existing Farmer access completes a fresh local factor and keeps its stable
   assert.doesNotMatch(again.html, /Authenticator setup key/);
   assert.equal((await verify(f, again, key)).status, 400, "the just-consumed TOTP counter cannot be reused");
   f.advance(30000);
-  assert.equal((await verify(f, again, key)).status, 200);
+  const verified = await verify(f, again, key);
+  assert.equal(verified.status, 200);
   // Only the preserved server-side intent is available on continuation.
   next.event.transaction.acr_values = [];
-  await next.continue(again.state);
+  await next.continue(again.state, receiptOf(await verified.text()));
   assert.equal(next.claims[ns + "mfa_time"], Math.floor(f.now() / 1000));
   assert.deepEqual(next.denials, []);
 });
@@ -223,7 +231,8 @@ test("abandoning or resuming without a completed local factor never supplies MFA
 
 test("verified Farmer proof is bound to purpose, original nonce, account, client, audience and provider state", async t => {
   const f = fixture(t), flow = f.flow(), started = await begin(f, flow);
-  assert.equal((await verify(f, started, setupKey(started.html))).status, 200);
+  const browserReceipt = receiptOf(await (await verify(f, started, setupKey(started.html))).text());
+  assert.ok(browserReceipt);
   const other = f.store.register(f.env.issuer, "auth0|other-farmer", "other@example.test", "", "user", "farmer");
   assert.notEqual(other.id, f.actor.id);
   const otherAudience = "https://another-farmer-api.onesa.test";
@@ -232,27 +241,28 @@ test("verified Farmer proof is bound to purpose, original nonce, account, client
     { nonce: "X".repeat(43) }, { nonce: undefined }, { purpose: "other-purpose" },
     { purpose: undefined, nonce: undefined }, { subject: "auth0|other-farmer" },
     { clientId: "farmer-native" }, { audience: otherAudience }, { state: secret() },
-    { receipt: "R".repeat(43) },
+    { receipt: "R".repeat(43) }, { browserReceipt: "R".repeat(43) }, { browserReceipt: undefined },
   ]) {
-    assert.equal((await f.internal("finish", { state: started.state, ...changed })).status, 403);
+    assert.equal((await f.internal("finish", { state: started.state, browserReceipt, ...changed })).status, 403);
     assert.equal(f.store.one("SELECT count(*) AS n FROM pasofi_authenticator_flows").n, 1,
       "a mismatched caller must not consume the original proof");
   }
-  assert.equal((await f.internal("finish", { state: started.state })).status, 200);
-  assert.equal((await f.internal("finish", { state: started.state })).status, 403);
+  assert.equal((await f.internal("finish", { state: started.state, browserReceipt })).status, 200);
+  assert.equal((await f.internal("finish", { state: started.state, browserReceipt })).status, 403);
 });
 
 test("Farmer continuation requires intact original metadata and an unexpired verified flow", async t => {
   for (const failure of ["purpose", "nonce", "started", "future", "expired"]) await t.test(failure, async sub => {
     const f = fixture(sub), flow = f.flow(), started = await begin(f, flow);
-    assert.equal((await verify(f, started, setupKey(started.html))).status, 200);
+    const receipt = receiptOf(await (await verify(f, started, setupKey(started.html))).text());
+    assert.ok(receipt);
     const metadata = flow.event.transaction.metadata;
     if (failure === "purpose") delete metadata.onesa_farmer_mfa_purpose;
     if (failure === "nonce") metadata.onesa_farmer_mfa_nonce = "W".repeat(43);
     if (failure === "started") delete metadata.onesa_farmer_mfa_started;
     if (failure === "future") metadata.onesa_farmer_mfa_started = f.now() + 1;
     if (failure === "expired") f.advance(300000);
-    await flow.continue(started.state);
+    await flow.continue(started.state, receipt);
     assert.equal(flow.denials.length, 1);
     assert.deepEqual(flow.claims, {});
   });
@@ -261,12 +271,13 @@ test("Farmer continuation requires intact original metadata and an unexpired ver
 test("Farmer grant removal, suspension and client removal after verification block both finish and issuance", async t => {
   for (const change of ["grant", "account", "client"]) await t.test(change, async sub => {
     const f = fixture(sub), flow = f.flow(), started = await begin(f, flow);
-    assert.equal((await verify(f, started, setupKey(started.html))).status, 200);
+    const receipt = receiptOf(await (await verify(f, started, setupKey(started.html))).text());
+    assert.ok(receipt);
     if (change === "grant") f.store.run("UPDATE grants SET status='revoked' WHERE id=? AND product='farmer'", f.actor.id);
     if (change === "account") f.store.run("UPDATE accounts SET status='suspended' WHERE id=?", f.actor.id);
     if (change === "client") f.env.resources.get(audience).clients = ["farmer-native"];
-    assert.equal((await f.internal("finish", { state: started.state })).status, 403);
-    await flow.continue(started.state);
+    assert.equal((await f.internal("finish", { state: started.state, browserReceipt: receipt })).status, 403);
+    await flow.continue(started.state, receipt);
     assert.equal(flow.denials.length, 1);
     assert.deepEqual(flow.claims, {});
   });

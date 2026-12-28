@@ -258,6 +258,9 @@ export function openStore(path, { existingOnly = false } = {}) {
       if (!columns.has(column)) db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN " + column + " TEXT");
     if (!columns.has("trust_eligible"))
       db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN trust_eligible INTEGER NOT NULL DEFAULT 0");
+    // Set only on a flow whose Action hands back the browser's one-time receipt.
+    if (!columns.has("browser_bound"))
+      db.exec("ALTER TABLE pasofi_authenticator_flows ADD COLUMN browser_bound INTEGER NOT NULL DEFAULT 0");
     // Set only on a flow started to replace an authenticator, after a fresh code.
     if (!all("PRAGMA table_info(account_authenticator_flows)").some(row => row.name === "replacement"))
       db.exec("ALTER TABLE account_authenticator_flows ADD COLUMN replacement INTEGER NOT NULL DEFAULT 0");
@@ -374,35 +377,40 @@ export function openStore(path, { existingOnly = false } = {}) {
     db.exec("ROLLBACK");
     throw error;
   }
-  // Trust in a browser ends whenever the account's access or authenticator
-  // changes, whichever code path makes the change: the authenticator is
-  // replaced or removed, the account stops being active, a role or grant is
-  // reduced or removed, or a registration or staff request is revoked or
-  // rejected. Retention's carried-forward entries change nothing.
-  db.exec(`
-    CREATE TRIGGER IF NOT EXISTS trusted_browsers_authenticator_replaced
+  // Trust in a browser, an authenticator code remembered for a sign-in, and a
+  // code step that is verified but not yet finished, end whenever the account's
+  // access or authenticator changes, whichever code path makes the change: the
+  // authenticator is replaced or removed, the account stops being active, a
+  // role or grant is reduced or removed, or a registration or staff request is
+  // revoked or rejected. Retention's carried-forward entries change nothing. A
+  // step without a code yet stays: it needs the current authenticator or a
+  // browser that is still trusted. An earlier version of this service works
+  // with these triggers in place: it only finds fewer rows.
+  for (const [table, only] of [["trusted_browsers", ""], ["staff_factor_sessions", ""],
+    ["pasofi_authenticator_flows", " AND verified_at IS NOT NULL"]]) db.exec(`
+    CREATE TRIGGER IF NOT EXISTS ${table}_authenticator_replaced
       AFTER UPDATE OF ciphertext ON account_authenticators WHEN NEW.ciphertext IS NOT OLD.ciphertext
-      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.id; END;
-    CREATE TRIGGER IF NOT EXISTS trusted_browsers_authenticator_removed
+      BEGIN DELETE FROM ${table} WHERE id=NEW.id${only}; END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_authenticator_removed
       AFTER DELETE ON account_authenticators
-      BEGIN DELETE FROM trusted_browsers WHERE id=OLD.id; END;
-    CREATE TRIGGER IF NOT EXISTS trusted_browsers_account_inactive
+      BEGIN DELETE FROM ${table} WHERE id=OLD.id${only}; END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_account_inactive
       AFTER UPDATE OF status ON accounts WHEN NEW.status<>'active'
-      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.id; END;
-    CREATE TRIGGER IF NOT EXISTS trusted_browsers_grant_reduced
+      BEGIN DELETE FROM ${table} WHERE id=NEW.id${only}; END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_grant_reduced
       AFTER UPDATE OF role,status ON grants WHEN OLD.status='active' AND (NEW.status<>'active' OR NEW.role<>OLD.role)
-      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.id; END;
-    CREATE TRIGGER IF NOT EXISTS trusted_browsers_grant_removed
+      BEGIN DELETE FROM ${table} WHERE id=NEW.id${only}; END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_grant_removed
       AFTER DELETE ON grants WHEN OLD.status='active'
-      BEGIN DELETE FROM trusted_browsers WHERE id=OLD.id; END;
-    CREATE TRIGGER IF NOT EXISTS trusted_browsers_administrator_revoked
+      BEGIN DELETE FROM ${table} WHERE id=OLD.id${only}; END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_administrator_revoked
       AFTER UPDATE OF status ON product_administrators WHEN OLD.status='active' AND NEW.status<>'active'
-      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.id; END;
-    CREATE TRIGGER IF NOT EXISTS trusted_browsers_request_withdrawn
+      BEGIN DELETE FROM ${table} WHERE id=NEW.id${only}; END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_request_withdrawn
       AFTER INSERT ON audit WHEN NEW.actor<>'retention' AND NEW.target IS NOT NULL
         AND NEW.action IN ('shared-registration','product-administrator-request','product-staff-request')
         AND json_extract(NEW.detail,'$.status') IN ('revoked','rejected','deleted')
-      BEGIN DELETE FROM trusted_browsers WHERE id=NEW.target; END;
+      BEGIN DELETE FROM ${table} WHERE id=NEW.target${only}; END;
   `);
   verifyAuditChain();
   db.exec("CREATE INDEX IF NOT EXISTS audit_shared_registrations ON audit(target,seq) WHERE action='shared-registration'");
