@@ -340,6 +340,9 @@ export function accountAuthenticator(store, key) {
       if (!Number.isSafeInteger(changedAt) || changedAt <= 0) return 0;
       return store.atomic(() => {
         const removed = store.run("DELETE FROM trusted_browsers WHERE id=? AND created_at<?", id, changedAt).changes;
+        // Codes from before then stop counting too. Auth0 has ended the browser
+        // sessions they were entered in, but a staff tool's own session goes on.
+        store.run("DELETE FROM staff_factor_sessions WHERE id=? AND verified_at<?", id, changedAt);
         if (removed) store.audit(id, "trusted-browsers-removed", id, { reason: "password-changed", count: removed });
         return removed;
       });
@@ -361,6 +364,24 @@ export function accountAuthenticator(store, key) {
       return store.one(`SELECT verified_at FROM staff_factor_sessions
         WHERE session_hash=? AND id=? AND verified_at>? AND verified_at<=?`,
       sessionHash(session), id, now - staffFactorSession, now)?.verified_at;
+    },
+    // A staff tool's own name for a sign-in that has just finished, under which
+    // that sign-in's code keeps counting for its eight hours. The code is the one
+    // remembered in the second the signed token gives. A name is written once.
+    nameStaffSession(id, name, factorTime, now) {
+      if (!validAuthSession(name) || !Number.isSafeInteger(factorTime)) return undefined;
+      return store.atomic(() => {
+        const verifiedAt = store.one(`SELECT max(verified_at) AS at FROM staff_factor_sessions
+          WHERE id=? AND verified_at>=? AND verified_at<? AND verified_at>? AND verified_at<=?`,
+        id, factorTime * 1000, (factorTime + 1) * 1000, now - staffFactorSession, now)?.at;
+        return verifiedAt && store.run("INSERT INTO staff_factor_sessions VALUES(?,?,?) ON CONFLICT(session_hash) DO NOTHING",
+          sessionHash(name), id, verifiedAt).changes === 1 ? verifiedAt : undefined;
+      });
+    },
+    staffSession(name, now) {
+      if (!validAuthSession(name)) return undefined;
+      return store.one(`SELECT id,verified_at FROM staff_factor_sessions
+        WHERE session_hash=? AND verified_at>? AND verified_at<=?`, sessionHash(name), now - staffFactorSession, now);
     },
     // A bound flow finishes only with the receipt that the browser took back
     // from the code step. Whoever started the sign-in in another browser never
