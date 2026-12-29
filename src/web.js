@@ -9,6 +9,7 @@ import {
   trustedBrowserLifetime, trustedBrowserTokens, trustedBrowserTokensPerCookie,
 } from "./authenticator.js";
 import { pasoFiStaffAdministration } from "./pasofi-staff-administration.js";
+import { staffSessions } from "./staff-sessions.js";
 import { createMailer } from "./mail.js";
 import { currentBrand, useBrand, withBrandScope } from "./brands.js";
 import {
@@ -734,6 +735,7 @@ export function createApp(store, env, client = authClient(env)) {
   const authenticator = env.authenticatorKey ? accountAuthenticator(store, env.authenticatorKey) : null;
   const pasoFiFactorPath = "/account/pasofi-authenticator";
   const administerPasoFiStaff = pasoFiStaffAdministration(store, env);
+  const answerStaffSession = staffSessions(store, env, authenticator, currentProductDecision);
   const sessionLookup = `SELECT s.*,a.email,a.status AS state FROM sessions s JOIN accounts a USING(id)
     WHERE hash=? AND expires>? AND a.status IN ('active','pending')`;
   const returns = env.registrationReturns ?? new Map();
@@ -956,6 +958,7 @@ export function createApp(store, env, client = authClient(env)) {
       return Response.json({ service: "onesa-identity", ready: true });
     }
     if (p === "/internal/pasofi/staff-administration") return administerPasoFiStaff(req);
+    if (p === "/internal/staff-session" && method === "POST") return answerStaffSession(req);
     if (p === "/internal/email-verification" && method === "POST") {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });

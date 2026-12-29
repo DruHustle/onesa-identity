@@ -148,8 +148,9 @@ and never look at the cookie.
   - the authenticator is replaced by its owner, or reset or removed by an
     administrator;
   - the account is suspended, rejected or deleted;
-  - a role is changed or removed, a product administrator role is removed, or a
-    registration, administrator or staff request is revoked or rejected;
+  - a role is changed or removed, also one that came from a registration, a
+    product administrator role is removed, or a registration, administrator or
+    staff request is revoked or rejected;
   - the person removes a trusted browser, or uses **Sign out everywhere**.
 
   Restoring the account or the role later does not bring the code back. A new
@@ -164,8 +165,11 @@ and never look at the cookie.
   refresh token, so only Onesa AI's refreshes, which name their own, keep a code
   today.
 
-A changed password does not remove remembered codes. It ends trusted browsers,
-Auth0 ends its own sessions, and Onesa AI's refreshes are refused (below).
+A changed password does not remove remembered codes at once, because Auth0 does
+not tell Identity. Auth0 ends its own sessions and Onesa AI's refreshes are
+refused (below). At the person's next code step in any product, the Action passes
+the time of the change on, and Identity then ends trusted browsers and forgets
+every code from before it.
 
 **Two people, one browser.** Identity keeps one code for each Auth0 session,
 together with the person who entered it. Auth0 can keep the same session when
@@ -240,13 +244,16 @@ other products in the set, in the same browser session, as with any of them.
 
 ### What each sign-out ends
 
+The first column of results is Onesa AI's. A Company Portal session follows the
+remembered codes: it ends within five minutes where they are "All gone".
+
 | Action | Onesa AI administrator session | Remembered codes | Auth0 session |
 | --- | --- | --- | --- |
 | Sign out in Onesa AI | Ends at once in this browser. A phone app approved from it stays signed in. | Stay, but no longer help Onesa AI. | Ends only if the AI server's browser sign-out is on and the person confirms at Auth0. |
 | Sign out in Company Portal, Onesa Account or another product | **Goes on, for up to eight hours from its code** | Stay | Ends, where that product ends it |
 | Sign out everywhere (Onesa Account) | Ends at the next refresh, within about five minutes | All gone | Ends in this browser only, if `AUTH0_LOGOUT_ENABLED` is on |
 | Remove a trusted browser (Onesa Account) | Ends at the next refresh, on every device | All gone | Goes on |
-| Change the password | Ends at the next refresh | Stay, but no longer help Onesa AI | Auth0 ends it |
+| Change the password | Ends at the next refresh | Gone at the person's next code step | Auth0 ends it |
 | Replace or reset the authenticator, suspend the account, change a role | Ends at the next refresh | All gone | Goes on |
 
 Known limits, accepted for now: Onesa AI has no idle limit for administrators,
@@ -269,6 +276,41 @@ shared computer, sign out in Onesa AI itself.
   about four minutes, as before. The Action, the AI server and Identity can be
   undone after that, each alone.
 
+## Company Portal: a working day
+
+Company Portal's server keeps a person signed in for the eight hours of one code
+(owner request 2026-12-29), and asks Identity every five minutes whether that
+sign-in still stands. It uses no refresh token, and Auth0 has no part in it.
+
+1. **Name.** Right after a sign-in, the Portal server posts to
+   `/internal/staff-session` with the new access token as the bearer and
+   `{ audience, session }`. `session` is `portal:` and 43 random characters that
+   only its server knows. Identity checks Auth0's signature, issuer, audience,
+   application, product, person and age (under five minutes), and that the code
+   from the token's `mfa_time` is still remembered for this person. It then
+   remembers that code under the name too, once.
+2. **Ask.** Later the server posts the same body without a token. The answer is
+   `{ "active": true, user_id, product, roles, mfa_time }` or `{ "active": false }`,
+   from the person's present role. Asking changes nothing and lengthens nothing.
+
+Neither request needs a shared key. The token is Auth0's proof, and the name is a
+secret in itself: 256 random bits, of which only a hash is stored. Whoever had one
+would learn a role and could sign in to nothing.
+
+Every Portal sign-in runs the code step, or passes it in a trusted browser, so
+each one starts a new eight hours. A name ends with its code: everything under
+"When the remembered code stops counting" ends the Portal session within five
+minutes, and a later code in the same browser does not bring it back. A changed
+password ends it at the person's next code step; **Sign out everywhere** ends it
+within five minutes.
+
+Only internal staff tools can use this. Platform administrators get no name.
+
+If Identity cannot be reached at the sign-in, or is an older version, the Portal
+session ends after five minutes, as before. Either side can be released first, and
+Identity can be undone alone. Before undoing the Portal's API, follow the note in
+the Portal's `docs/engineering/ONESA_ACCOUNT.md`.
+
 ## What a product must do before it joins
 
 1. **Ordinary admin access.** Accept an admin or staff token whose
@@ -276,7 +318,8 @@ shared computer, sign out in Onesa AI itself.
    `0 < mfa_time <= iat <= now` and `now - mfa_time < 28800`. Keep every
    other check: signature, issuer, audience, expiry, `products` and `roles`.
    Let your own session last no longer than `mfa_time + 8 h`. Portal
-   already does this, with `min(exp, now + 300, mfa_time + 28800)`.
+   already does this: five minutes from its token, and up to `mfa_time + 8 h`
+   while Identity confirms the sign-in ("Company Portal: a working day").
 2. **Refresh.** Refresh as today. Identity rechecks the grant at every
    refresh. On `invalid_grant` or `access_denied`, clear the local session
    and send the person to sign in.

@@ -381,8 +381,9 @@ export function openStore(path, { existingOnly = false } = {}) {
   // code step that is verified but not yet finished, end whenever the account's
   // access or authenticator changes, whichever code path makes the change: the
   // authenticator is replaced or removed, the account stops being active, a
-  // role or grant is reduced or removed, or a registration or staff request is
-  // revoked or rejected. Retention's carried-forward entries change nothing. A
+  // role or grant is reduced or removed, a refusal is recorded over a role that
+  // came from a registration, or a registration or staff request is revoked or
+  // rejected. Retention's carried-forward entries change nothing. A
   // step without a code yet stays: it needs the current authenticator or a
   // browser that is still trusted. An earlier version of this service works
   // with these triggers in place: it only finds fewer rows.
@@ -403,6 +404,9 @@ export function openStore(path, { existingOnly = false } = {}) {
     CREATE TRIGGER IF NOT EXISTS ${table}_grant_removed
       AFTER DELETE ON grants WHEN OLD.status='active'
       BEGIN DELETE FROM ${table} WHERE id=OLD.id${only}; END;
+    CREATE TRIGGER IF NOT EXISTS ${table}_grant_refused
+      AFTER INSERT ON grants WHEN NEW.status IN ('revoked','rejected')
+      BEGIN DELETE FROM ${table} WHERE id=NEW.id${only}; END;
     CREATE TRIGGER IF NOT EXISTS ${table}_administrator_revoked
       AFTER UPDATE OF status ON product_administrators WHEN OLD.status='active' AND NEW.status<>'active'
       BEGIN DELETE FROM ${table} WHERE id=NEW.id${only}; END;
@@ -1039,6 +1043,15 @@ export function openStore(path, { existingOnly = false } = {}) {
         );
         if (actor === id && operation.product === "identity")
           check(operation.status === "active", "Self-removal is unavailable");
+        // The first entry of its own can take away a role that came from a
+        // registration. The triggers above cannot see that role.
+        const inherited = one("SELECT 1 FROM grants WHERE id=? AND product=?", id, operation.product)
+          ? null : sharedRole(operation.product, registrations(db, id), true);
+        if (inherited && inherited !== operation.role) {
+          run("DELETE FROM staff_factor_sessions WHERE id=?", id);
+          run("DELETE FROM trusted_browsers WHERE id=?", id);
+          run("DELETE FROM pasofi_authenticator_flows WHERE id=? AND verified_at IS NOT NULL", id);
+        }
         run(
           "INSERT INTO grants VALUES(?,?,?,?) ON CONFLICT(id,product) DO UPDATE SET role=excluded.role,status=excluded.status",
           id,
