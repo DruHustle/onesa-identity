@@ -148,8 +148,9 @@ and never look at the cookie.
   - the authenticator is replaced by its owner, or reset or removed by an
     administrator;
   - the account is suspended, rejected or deleted;
-  - a role is changed or removed, a product administrator role is removed, or a
-    registration, administrator or staff request is revoked or rejected;
+  - a role is changed or removed, also one that came from a registration, a
+    product administrator role is removed, or a registration, administrator or
+    staff request is revoked or rejected;
   - the person removes a trusted browser, or uses **Sign out everywhere**.
 
   Restoring the account or the role later does not bring the code back. A new
@@ -306,8 +307,9 @@ within five minutes.
 Only internal staff tools can use this. Platform administrators get no name.
 
 If Identity cannot be reached at the sign-in, or is an older version, the Portal
-session ends after five minutes, as before. Either side can be released or undone
-first.
+session ends after five minutes, as before. Either side can be released first, and
+Identity can be undone alone. Before undoing the Portal's API, follow the note in
+the Portal's `docs/engineering/ONESA_ACCOUNT.md`.
 
 ## What a product must do before it joins
 

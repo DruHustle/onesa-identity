@@ -331,7 +331,7 @@ test("an existing database forgets remembered codes after the upgrade, and an ol
   const before = openStore(path);
   const all = names(before);
   assert.deepEqual(all, ["account_inactive", "administrator_revoked", "authenticator_removed", "authenticator_replaced",
-    "grant_reduced", "grant_removed", "request_withdrawn"]);
+    "grant_reduced", "grant_refused", "grant_removed", "request_withdrawn"]);
   for (const name of all) before.db.exec("DROP TRIGGER staff_factor_sessions_" + name);
   const account = before.register("https://auth.onesa.test/", "auth0|upgrade", "upgrade@example.test");
   before.change("test", account.id, 1, { kind: "status", status: "active" });

@@ -14,9 +14,10 @@ const newName = (product = "portal") => product + ":" + randomBytes(32).toString
 const auth0 = await generateKeyPair("RS256"), stranger = await generateKeyPair("RS256");
 const jwk = { ...(await exportJWK(auth0.publicKey)), kid: "auth0", alg: "RS256", use: "sig" };
 
-async function world(t, { platformAdmin = false } = {}) {
+async function world(t, { platformAdmin = false, sharedAdminRole } = {}) {
   const w = signInWorld(t, {
-    [portal]: { product: "portal", clients: ["portal-web"], ...(platformAdmin ? { platformAdmin } : {}) },
+    [portal]: { product: "portal", clients: ["portal-web"], ...(platformAdmin ? { platformAdmin } : {}),
+      ...(sharedAdminRole ? { sharedAdminRole } : {}) },
     [docs]: { product: "internal-documents", clients: ["docs-web"] },
     [drone]: { product: "drone", clients: ["drone-web"], factorSession: true },
   });
@@ -221,6 +222,32 @@ for (const [reason, withdraw, restore] of [
   const again = await w.start();
   assert.deepEqual(await w.ask(name), inactive);
   assert.equal((await w.ask(again.name)).active, true);
+});
+
+for (const [reason, withdraw, restore] of [
+  ["removed", [{ kind: "grant", role: "administrator", status: "revoked" }], [{ kind: "grant", role: "administrator", status: "active" }]],
+  ["lowered", [{ kind: "grant", role: "viewer", status: "active" }], [{ kind: "product-administrator", status: "active" }, "portal"]],
+]) test(`a role that came from a registration and is ${reason} ends for good too`, async t => {
+  const w = await world(t, { sharedAdminRole: "administrator" });
+  w.other.change({ kind: "grant", product: "identity", role: "administrator", status: "active" });
+  const lead = w.person("auth0|registered-lead", {});
+  w.store.requestRegistration(lead.id, "admin");
+  const decide = (operation, scope) => w.store.change(w.other.id, lead.id,
+    w.store.one("SELECT revision FROM accounts WHERE id=?", lead.id).revision, { product: "portal", ...operation }, scope);
+  decide({ kind: "registration", tier: "admin", status: "active" });
+  const { name, answer } = await w.start({ who: lead });
+  assert.deepEqual(answer.roles, ["administrator"]);
+  assert.equal(w.store.one("SELECT 1 FROM grants WHERE id=? AND product='portal'", lead.id), undefined);
+  // Another product, asked for or given, takes nothing away.
+  w.store.requestAccess(lead.id, "farmer");
+  lead.change({ kind: "grant", product: "drone", role: "administrator", status: "active" });
+  assert.equal((await w.ask(name)).active, true);
+  // Nobody asks while the role is gone, as with a closed laptop.
+  decide(...withdraw);
+  assert.equal(w.rows(lead), 0);
+  decide(...restore);
+  assert.deepEqual(await w.ask(name), inactive);
+  assert.deepEqual((await w.start({ who: lead })).answer.roles, ["administrator"]);
 });
 
 test("the next code step after a changed password ends sign-ins from before the change", async t => {
