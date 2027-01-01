@@ -37,7 +37,7 @@ test("installs a new default theme and verifies both login flow types in both la
   assert.deepEqual(t.writes[0], ["POST", "/branding/themes"]);
   assert.equal(t.prompts.get("/prompts/signup-id/custom-text/de")["signup-id"].title, "Konto für ${clientName} erstellen");
   assert.deepEqual(await syncBranding(t.request), []);
-  assert.equal(t.prompts.get("/prompts/login-id/custom-text/en")["login-id"].description, "Enter your email to continue.");
+  assert.equal(t.prompts.get("/prompts/login-id/custom-text/en")["login-id"].description, " ");
   assert.equal(t.prompts.get("/prompts/signup-password/custom-text/en")["signup-password"].title, "Create your ${clientName} account");
   const count = t.writes.length;
   await syncBranding(t.request, true);
@@ -55,7 +55,7 @@ test("preserves unmanaged tenant fields and unrelated localized prompt overrides
   assert.equal(t.prompts.get(path).login.title, "Sign in to ${clientName}");
   assert.equal(t.prompts.get(path).login.forgotPasswordText, "Recover account");
   assert.equal(t.prompts.get(path).other.title, "Keep");
-  assert.equal(t.prompts.get(path).login.description, "Enter your email and password.");
+  assert.equal(t.prompts.get(path).login.description, " ");
 });
 
 test("every sign-in and sign-up screen names the app, plainly, in English and German", () => {
@@ -63,6 +63,8 @@ test("every sign-in and sign-up screen names the app, plainly, in English and Ge
     for (const screen of ["login", "login-id", "login-password", "signup", "signup-id", "signup-password"]) {
       const text = copy[language][screen];
       assert.match(text.title, /\$\{clientName\}/, language + " " + screen);
+      // One space: an empty value would bring back Auth0's own sentence.
+      assert.equal(text.description, " ", language + " " + screen);
       assert.match(text.pageTitle, /\| \$\{clientName\}$/, language + " " + screen);
       for (const value of Object.values(text))
         assert.doesNotMatch(value, /\bSSO\b|single sign|\$\{companyName\}|Onesa|Auth0|Identity/i, language + " " + screen);
