@@ -316,12 +316,15 @@ test("Oracle staging requires a separate issuer, Account host, data store and pr
   }
   assert.throws(() => configuration({...stage, AUTH0_VERIFICATION_ORIGIN: "https://onesa.eu.auth0.com",
     AUTH0_VERIFICATION_CLIENT_ID: "stage-verification"}), /separate email verification tenant/);
-  assert.throws(() => configuration({ ...stage, RESOURCE_CLIENTS_JSON: JSON.stringify({
+  // Staging takes no production callback and no app scheme: an installed app is the production app.
+  const stageEnrollment = redirectUri => configuration({ ...stage, RESOURCE_CLIENTS_JSON: JSON.stringify({
     "https://pasofi-api.staging.test": {
-      product: "pasofi", clients: ["stage-web"],
-      enrollmentCallbacks: [{client:"stage-web", redirectUri:"https://pasofi.mobile.onesa.eu/onesa-callback.html"}],
+      product: "pasofi", clients: ["stage-web"], enrollmentCallbacks: [{ client: "stage-web", redirectUri }],
     },
-  }) }), /Invalid application enrollment registry/);
+  }) });
+  for (const redirectUri of ["https://pasofi.mobile.onesa.eu/onesa-callback.html", "eu.example.pasofi://signin/callback"])
+    assert.throws(() => stageEnrollment(redirectUri), /Invalid application enrollment registry/, redirectUri);
+  assert.ok(stageEnrollment("https://pasofi.staging.test/callback"));
 });
 
 async function fixture(t, overrides = {}) {
@@ -559,10 +562,10 @@ test("a first sign-in from an app enrolls through its own scheme or a callback i
       { client: web, redirectUri: farmerWeb }, { client: native, redirectUri: farmerWeb }] },
     [documents]: { product: "internal-documents", clients: [staff] },
   };
-  const config = (resourceCatalog, overrides = {}) => configuration({
+  const config = resourceCatalog => configuration({
     OIDC_ISSUER: env.issuer, IDENTITY_ORIGIN: env.origin, OIDC_CLIENT_ID: env.clientId,
     OIDC_CLIENT_SECRET: "test-client-secret", ACTION_POLICY_KEY: env.policyKey.padEnd(32, "x"),
-    RESOURCE_CLIENTS_JSON: JSON.stringify(resourceCatalog), ...overrides,
+    RESOURCE_CLIENTS_JSON: JSON.stringify(resourceCatalog),
   });
   for (const redirectUri of [
     "http://factory.example.test/callback",
@@ -699,6 +702,13 @@ test("PasoFi and Mobile share one audience: the callback or a named refresh sele
   }
   const signIn = redirectUri => ({ protocol: "oidc-basic-profile", redirect_uri: redirectUri, response_type: ["code"] });
   const refresh = { protocol: "oauth2-refresh-token" };
+  // A member's registered callback also starts a sign-up, like the entry's own.
+  for (const [redirectUri, allowed] of [[mobileWeb, true], [pasoFiWeb, true], [mobileWeb + "/x", false]]) {
+    const denied = [];
+    await signupAction.onExecutePreUserRegistration({ secrets, client: { client_id: web }, transaction: signIn(redirectUri) },
+      { access: { deny: reason => denied.push(reason) } });
+    assert.equal(!denied.length, allowed, redirectUri);
+  }
   // A first Mobile sign-in enrolls the person as a Mobile customer only.
   const first = await issue(signIn(mobileWeb));
   assert.deepEqual(first.denied, []);

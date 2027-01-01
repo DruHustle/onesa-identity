@@ -10,8 +10,11 @@ Identity's resource registry binds each audience to a product and allowed
 clients. A self-service resource can opt in with `enrollmentCallbacks`, an
 array of `{ "client": "...", "redirectUri": "https://app.example.test/callback" }`
 entries. An app can list its private-use scheme instead, such as
-`eu.example.app://signin/callback`; the scheme must be a reverse domain name.
-Staging accepts HTTPS callbacks only. A callback belongs to one product, whose
+`eu.example.app://signin/callback`; the scheme must be a reverse domain name,
+so one without a dot is refused. Staging and the `members` of a shared audience
+accept HTTPS callbacks only. Identity does not start with an entry it refuses,
+so try a changed registry on a copy first, and take new entries out before
+going back to an older version. A callback belongs to one product, whose
 website and app clients may share it, and must also be in the provider
 allowlist. Use the same policy origin and credential for the pre-registration
 and login Actions. Hosted sign-up events can leave out `redirect_uri`; a client
