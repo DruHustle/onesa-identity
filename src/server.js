@@ -6,6 +6,8 @@ import { createApp } from "./web.js";
 import { infrastructureEntry, productLaunchLinks, registrationReturns, returnKey } from "./registration-returns.js";
 
 const hostname = url => url.hostname.replace(/\.$/, "");
+// An app's private-use URI scheme: a reverse domain name, so it has a dot.
+const appScheme = /^[a-z][a-z0-9-]*(\.[a-z0-9-]+)+:$/;
 const productionIdentityHosts = ["account.onesa.eu", "auth.onesa.eu", "onesa.eu.auth0.com"];
 
 function productionRegistrationHosts() {
@@ -112,23 +114,29 @@ export function configuration(env) {
       new Set(resource.clients).size !== resource.clients.length
     )
       throw Error("Invalid resource registry");
-    // First sign-in enrollment from an exact product callback.
+    // First sign-in enrollment from an exact product callback. An app may use its
+    // own private-use scheme (reverse domain name, RFC 8252), and a second client
+    // of the same product may share a callback; two products never do.
     function enrollment(owner) {
       if (owner.enrollmentCallbacks === undefined) return;
       if (!sharedProducts.has(owner.product) || !Array.isArray(owner.enrollmentCallbacks) ||
           !owner.enrollmentCallbacks.length)
         throw Error("Invalid application enrollment registry");
+      const own = new Map();
       for (const callback of owner.enrollmentCallbacks) {
         const destination = typeof callback?.redirectUri === "string" && URL.parse(callback.redirectUri);
-        if (!destination || destination.protocol !== "https:" || destination.href !== callback.redirectUri ||
+        if (!destination || !(destination.protocol === "https:" || (!isStaging && appScheme.test(destination.protocol))) ||
+            destination.href !== callback.redirectUri || !destination.hostname ||
             destination.username || destination.password || destination.search || destination.hash ||
             destination.hostname === origin.hostname || destination.hostname === issuer.hostname ||
             productionHosts.has(hostname(destination)) ||
             callback.client === clientId || !owner.clients.includes(callback.client) ||
-            enrollmentReturns.has(destination.href))
+            enrollmentReturns.has(destination.href) || own.get(destination.href)?.has(callback.client))
           throw Error("Invalid application enrollment registry");
-        enrollmentReturns.add(destination.href);
+        if (!own.has(destination.href)) own.set(destination.href, new Set());
+        own.get(destination.href).add(callback.client);
       }
+      for (const href of own.keys()) enrollmentReturns.add(href);
     }
     enrollment(resource);
     if (resource.members !== undefined) {

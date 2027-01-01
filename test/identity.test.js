@@ -316,12 +316,15 @@ test("Oracle staging requires a separate issuer, Account host, data store and pr
   }
   assert.throws(() => configuration({...stage, AUTH0_VERIFICATION_ORIGIN: "https://onesa.eu.auth0.com",
     AUTH0_VERIFICATION_CLIENT_ID: "stage-verification"}), /separate email verification tenant/);
-  assert.throws(() => configuration({ ...stage, RESOURCE_CLIENTS_JSON: JSON.stringify({
+  // Staging takes no production callback and no app scheme: an installed app is the production app.
+  const stageEnrollment = redirectUri => configuration({ ...stage, RESOURCE_CLIENTS_JSON: JSON.stringify({
     "https://pasofi-api.staging.test": {
-      product: "pasofi", clients: ["stage-web"],
-      enrollmentCallbacks: [{client:"stage-web", redirectUri:"https://pasofi.mobile.onesa.eu/onesa-callback.html"}],
+      product: "pasofi", clients: ["stage-web"], enrollmentCallbacks: [{ client: "stage-web", redirectUri }],
     },
-  }) }), /Invalid application enrollment registry/);
+  }) });
+  for (const redirectUri of ["https://pasofi.mobile.onesa.eu/onesa-callback.html", "eu.example.pasofi://signin/callback"])
+    assert.throws(() => stageEnrollment(redirectUri), /Invalid application enrollment registry/, redirectUri);
+  assert.ok(stageEnrollment("https://pasofi.staging.test/callback"));
 });
 
 async function fixture(t, overrides = {}) {
@@ -546,6 +549,103 @@ test("shared clients enroll from an exact verified product callback and check gr
   assert.equal((await issue({ user: { user_id: formerSubject, email: formerEmail, email_verified: true } })).denied.length, 1);
   assert.equal(store.activeGrant(former.id, "pasofi"), undefined);
 });
+test("a first sign-in from an app enrolls through its own scheme or a callback it shares with the website", async (t) => {
+  const web = "product-web", native = "shared-native", staff = "staff-web";
+  const factory = "https://factory-api.example.test", farmer = "https://farmer-api.example.test";
+  const documents = "https://documents-api.example.test";
+  const factoryWeb = "https://factory.example.test/callback", factoryApp = "eu.example.factory://signin/callback";
+  const farmerWeb = "https://farmer.example.test/callback";
+  const catalog = {
+    [factory]: { product: "factory", clients: [web, native], enrollmentCallbacks: [
+      { client: web, redirectUri: factoryWeb }, { client: native, redirectUri: factoryApp }] },
+    [farmer]: { product: "farmer", clients: [web, native], enrollmentCallbacks: [
+      { client: web, redirectUri: farmerWeb }, { client: native, redirectUri: farmerWeb }] },
+    [documents]: { product: "internal-documents", clients: [staff] },
+  };
+  const config = resourceCatalog => configuration({
+    OIDC_ISSUER: env.issuer, IDENTITY_ORIGIN: env.origin, OIDC_CLIENT_ID: env.clientId,
+    OIDC_CLIENT_SECRET: "test-client-secret", ACTION_POLICY_KEY: env.policyKey.padEnd(32, "x"),
+    RESOURCE_CLIENTS_JSON: JSON.stringify(resourceCatalog),
+  });
+  for (const redirectUri of [
+    "http://factory.example.test/callback",
+    "factory://signin/callback",
+    "javascript:alert(1)",
+    "eu.example.factory:signin",
+    "eu.example.factory:///callback",
+    "eu.example.factory://signin/callback?next=1",
+    "eu.example.factory://signin/callback#next",
+    "eu.example.factory://name@signin/callback",
+    "EU.example.factory://signin/callback",
+    farmerWeb,
+  ]) assert.throws(() => config({ ...catalog, [factory]: { ...catalog[factory],
+    enrollmentCallbacks: [{ client: native, redirectUri }] } }), /Invalid application enrollment registry/, redirectUri);
+  // The same client and callback twice is a mistake, not a second client.
+  assert.throws(() => config({ ...catalog, [farmer]: { ...catalog[farmer],
+    enrollmentCallbacks: [{ client: web, redirectUri: farmerWeb }, { client: web, redirectUri: farmerWeb }] } }),
+    /Invalid application enrollment registry/);
+
+  const { resources, policyKey } = config(catalog);
+  const { store, call } = await fixture(t, { resources, policyKey });
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    return call(new URL(url).pathname, options.method, options.body, options.headers);
+  });
+  t.mock.method(console, "log", () => {});
+  const secrets = {
+    POLICY_ORIGIN: env.origin, POLICY_URL: env.origin + "/internal/decision", POLICY_KEY: policyKey,
+    ACCOUNT_CLIENT_ID: env.clientId,
+  };
+  async function signUp(client, transaction) {
+    const denied = [];
+    await signupAction.onExecutePreUserRegistration({ secrets, client: client && { client_id: client },
+      transaction: { protocol: "oidc-basic-profile", ...transaction } }, { access: { deny: reason => denied.push(reason) } });
+    return !denied.length;
+  }
+  // Hosted sign-up can leave out the callback: the registered application decides.
+  for (const [client, transaction, allowed] of [
+    [web, {}, true],
+    [native, { redirect_uri: null }, true],
+    [native, { redirect_uri: "" }, true],
+    [native, { redirect_uri: factoryApp }, true],
+    [native, { redirect_uri: farmerWeb }, true],
+    [native, { redirect_uri: factoryWeb }, false],
+    [native, { redirect_uri: "eu.example.other://signin/callback" }, false],
+    [native, { redirect_uri: 7 }, false],
+    [web, { protocol: "oauth2-refresh-token" }, false],
+    [web, { response_type: ["token"] }, false],
+    [staff, {}, false],
+    ["unknown-client", {}, false],
+    [undefined, {}, false],
+  ]) assert.equal(await signUp(client, transaction), allowed, JSON.stringify([client, transaction]));
+  assert.deepEqual(sent[0], { client: web });
+
+  async function issue(name, audience, client, redirectUri, verified = true) {
+    const claims = {}, denied = [];
+    await action.onExecutePostLogin({
+      secrets, transaction: { protocol: "oidc-basic-profile", redirect_uri: redirectUri, response_type: ["code"] },
+      user: { user_id: "auth0|" + name, email: name + "@example.test", email_verified: verified },
+      resource_server: { identifier: audience }, client: { client_id: client },
+    }, {
+      access: { deny: reason => denied.push(reason) },
+      accessToken: { setCustomClaim: (key, value) => { claims[key.replace("https://onesa.eu/claims/", "")] = value; } },
+    });
+    return { claims, denied };
+  }
+  for (const [name, audience, product, redirectUri] of [
+    ["app-factory", factory, "factory", factoryApp], ["app-farmer", farmer, "farmer", farmerWeb]]) {
+    assert.equal((await issue(name, audience, native, redirectUri, false)).denied.length, 1);
+    assert.equal((await issue(name, audience, native, redirectUri + "/x")).denied.length, 1);
+    assert.equal(store.lookup(env.issuer, "auth0|" + name), undefined);
+    const first = await issue(name, audience, native, redirectUri);
+    assert.deepEqual(first.denied, []);
+    assert.deepEqual(first.claims, { user_id: first.claims.user_id, products: [product], roles: ["user"] });
+  }
+  // One product's app callback opens no other product.
+  assert.equal((await issue("app-other", farmer, native, factoryApp)).denied.length, 1);
+  assert.equal(store.lookup(env.issuer, "auth0|app-other"), undefined);
+});
 test("PasoFi and Mobile share one audience: the callback or a named refresh selects Mobile, never a PasoFi grant", async (t) => {
   const audience = "https://pasofi-api.example.test";
   const web = "shared-web", native = "shared-native";
@@ -602,6 +702,13 @@ test("PasoFi and Mobile share one audience: the callback or a named refresh sele
   }
   const signIn = redirectUri => ({ protocol: "oidc-basic-profile", redirect_uri: redirectUri, response_type: ["code"] });
   const refresh = { protocol: "oauth2-refresh-token" };
+  // A member's registered callback also starts a sign-up, like the entry's own.
+  for (const [redirectUri, allowed] of [[mobileWeb, true], [pasoFiWeb, true], [mobileWeb + "/x", false]]) {
+    const denied = [];
+    await signupAction.onExecutePreUserRegistration({ secrets, client: { client_id: web }, transaction: signIn(redirectUri) },
+      { access: { deny: reason => denied.push(reason) } });
+    assert.equal(!denied.length, allowed, redirectUri);
+  }
   // A first Mobile sign-in enrolls the person as a Mobile customer only.
   const first = await issue(signIn(mobileWeb));
   assert.deepEqual(first.denied, []);
