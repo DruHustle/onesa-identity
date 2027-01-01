@@ -1,8 +1,15 @@
 // Bind to Auth0 Pre User Registration for the Onesa database/passwordless connections.
 async function registeredApplication(event, transaction) {
   const { POLICY_ORIGIN, POLICY_KEY } = event.secrets || {};
+  // Hosted sign-up events can leave out redirect_uri (seen live on 2026-12-06).
+  // Auth0 has already matched the callback to the application's own allowed
+  // callbacks, so Identity then decides by the application alone. A callback
+  // that is present must be registered.
+  const redirect = transaction.redirect_uri;
+  const noRedirect = redirect === undefined || redirect === null || redirect === "";
+  const client = event.client?.client_id;
   if (!POLICY_ORIGIN || !POLICY_KEY || transaction.protocol !== "oidc-basic-profile" ||
-      typeof transaction.redirect_uri !== "string" ||
+      (noRedirect ? typeof client !== "string" || !client : typeof redirect !== "string") ||
       (transaction.response_type !== undefined &&
         (!Array.isArray(transaction.response_type) ||
           transaction.response_type.length !== 1 || transaction.response_type[0] !== "code"))) return false;
@@ -15,7 +22,7 @@ async function registeredApplication(event, transaction) {
       redirect: "error",
       signal: AbortSignal.timeout(3500),
       headers: { authorization: "Bearer " + POLICY_KEY, "content-type": "application/json" },
-      body: JSON.stringify({ client: event.client?.client_id, redirectUri: transaction.redirect_uri }),
+      body: JSON.stringify({ client, redirectUri: noRedirect ? undefined : redirect }),
     });
     return response.status === 204;
   } catch {

@@ -546,6 +546,103 @@ test("shared clients enroll from an exact verified product callback and check gr
   assert.equal((await issue({ user: { user_id: formerSubject, email: formerEmail, email_verified: true } })).denied.length, 1);
   assert.equal(store.activeGrant(former.id, "pasofi"), undefined);
 });
+test("a first sign-in from an app enrolls through its own scheme or a callback it shares with the website", async (t) => {
+  const web = "product-web", native = "shared-native", staff = "staff-web";
+  const factory = "https://factory-api.example.test", farmer = "https://farmer-api.example.test";
+  const documents = "https://documents-api.example.test";
+  const factoryWeb = "https://factory.example.test/callback", factoryApp = "eu.example.factory://signin/callback";
+  const farmerWeb = "https://farmer.example.test/callback";
+  const catalog = {
+    [factory]: { product: "factory", clients: [web, native], enrollmentCallbacks: [
+      { client: web, redirectUri: factoryWeb }, { client: native, redirectUri: factoryApp }] },
+    [farmer]: { product: "farmer", clients: [web, native], enrollmentCallbacks: [
+      { client: web, redirectUri: farmerWeb }, { client: native, redirectUri: farmerWeb }] },
+    [documents]: { product: "internal-documents", clients: [staff] },
+  };
+  const config = (resourceCatalog, overrides = {}) => configuration({
+    OIDC_ISSUER: env.issuer, IDENTITY_ORIGIN: env.origin, OIDC_CLIENT_ID: env.clientId,
+    OIDC_CLIENT_SECRET: "test-client-secret", ACTION_POLICY_KEY: env.policyKey.padEnd(32, "x"),
+    RESOURCE_CLIENTS_JSON: JSON.stringify(resourceCatalog), ...overrides,
+  });
+  for (const redirectUri of [
+    "http://factory.example.test/callback",
+    "factory://signin/callback",
+    "javascript:alert(1)",
+    "eu.example.factory:signin",
+    "eu.example.factory:///callback",
+    "eu.example.factory://signin/callback?next=1",
+    "eu.example.factory://signin/callback#next",
+    "eu.example.factory://name@signin/callback",
+    "EU.example.factory://signin/callback",
+    farmerWeb,
+  ]) assert.throws(() => config({ ...catalog, [factory]: { ...catalog[factory],
+    enrollmentCallbacks: [{ client: native, redirectUri }] } }), /Invalid application enrollment registry/, redirectUri);
+  // The same client and callback twice is a mistake, not a second client.
+  assert.throws(() => config({ ...catalog, [farmer]: { ...catalog[farmer],
+    enrollmentCallbacks: [{ client: web, redirectUri: farmerWeb }, { client: web, redirectUri: farmerWeb }] } }),
+    /Invalid application enrollment registry/);
+
+  const { resources, policyKey } = config(catalog);
+  const { store, call } = await fixture(t, { resources, policyKey });
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    sent.push(JSON.parse(options.body));
+    return call(new URL(url).pathname, options.method, options.body, options.headers);
+  });
+  t.mock.method(console, "log", () => {});
+  const secrets = {
+    POLICY_ORIGIN: env.origin, POLICY_URL: env.origin + "/internal/decision", POLICY_KEY: policyKey,
+    ACCOUNT_CLIENT_ID: env.clientId,
+  };
+  async function signUp(client, transaction) {
+    const denied = [];
+    await signupAction.onExecutePreUserRegistration({ secrets, client: client && { client_id: client },
+      transaction: { protocol: "oidc-basic-profile", ...transaction } }, { access: { deny: reason => denied.push(reason) } });
+    return !denied.length;
+  }
+  // Hosted sign-up can leave out the callback: the registered application decides.
+  for (const [client, transaction, allowed] of [
+    [web, {}, true],
+    [native, { redirect_uri: null }, true],
+    [native, { redirect_uri: "" }, true],
+    [native, { redirect_uri: factoryApp }, true],
+    [native, { redirect_uri: farmerWeb }, true],
+    [native, { redirect_uri: factoryWeb }, false],
+    [native, { redirect_uri: "eu.example.other://signin/callback" }, false],
+    [native, { redirect_uri: 7 }, false],
+    [web, { protocol: "oauth2-refresh-token" }, false],
+    [web, { response_type: ["token"] }, false],
+    [staff, {}, false],
+    ["unknown-client", {}, false],
+    [undefined, {}, false],
+  ]) assert.equal(await signUp(client, transaction), allowed, JSON.stringify([client, transaction]));
+  assert.deepEqual(sent[0], { client: web });
+
+  async function issue(name, audience, client, redirectUri, verified = true) {
+    const claims = {}, denied = [];
+    await action.onExecutePostLogin({
+      secrets, transaction: { protocol: "oidc-basic-profile", redirect_uri: redirectUri, response_type: ["code"] },
+      user: { user_id: "auth0|" + name, email: name + "@example.test", email_verified: verified },
+      resource_server: { identifier: audience }, client: { client_id: client },
+    }, {
+      access: { deny: reason => denied.push(reason) },
+      accessToken: { setCustomClaim: (key, value) => { claims[key.replace("https://onesa.eu/claims/", "")] = value; } },
+    });
+    return { claims, denied };
+  }
+  for (const [name, audience, product, redirectUri] of [
+    ["app-factory", factory, "factory", factoryApp], ["app-farmer", farmer, "farmer", farmerWeb]]) {
+    assert.equal((await issue(name, audience, native, redirectUri, false)).denied.length, 1);
+    assert.equal((await issue(name, audience, native, redirectUri + "/x")).denied.length, 1);
+    assert.equal(store.lookup(env.issuer, "auth0|" + name), undefined);
+    const first = await issue(name, audience, native, redirectUri);
+    assert.deepEqual(first.denied, []);
+    assert.deepEqual(first.claims, { user_id: first.claims.user_id, products: [product], roles: ["user"] });
+  }
+  // One product's app callback opens no other product.
+  assert.equal((await issue("app-other", farmer, native, factoryApp)).denied.length, 1);
+  assert.equal(store.lookup(env.issuer, "auth0|app-other"), undefined);
+});
 test("PasoFi and Mobile share one audience: the callback or a named refresh selects Mobile, never a PasoFi grant", async (t) => {
   const audience = "https://pasofi-api.example.test";
   const web = "shared-web", native = "shared-native";

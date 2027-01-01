@@ -1154,7 +1154,11 @@ export function createApp(store, env, client = authClient(env)) {
       if (!compare(req.headers.get("authorization"), "Bearer " + env.policyKey))
         return new Response(null, { status: 401 });
       const { client, redirectUri } = await req.json();
-      const registered = [...env.resources.values()].some(resource => enrollmentCallback(resource, client, redirectUri));
+      // Auth0's hosted sign-up can leave out the callback. It has then already
+      // matched it to the client's own allowlist, so the client is enough.
+      const registered = registeredResources.some(resource => redirectUri === undefined
+        ? typeof client === "string" && resource.enrollmentCallbacks?.some(callback => callback.client === client)
+        : enrollmentCallback(resource, client, redirectUri));
       return new Response(null, { status: registered ? 204 : 403 });
     }
     if (p === "/internal/decision" && method === "POST") {

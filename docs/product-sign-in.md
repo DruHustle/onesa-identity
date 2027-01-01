@@ -9,9 +9,14 @@ The app restores the initiating screen. Create account uses the same flow with
 Identity's resource registry binds each audience to a product and allowed
 clients. A self-service resource can opt in with `enrollmentCallbacks`, an
 array of `{ "client": "...", "redirectUri": "https://app.example.test/callback" }`
-entries. Each callback is unique across the registry and must also be in the
-provider allowlist. Use the same policy origin and credential for the
-pre-registration and login Actions. A verified interactive transaction binds
+entries. An app can list its private-use scheme instead, such as
+`eu.example.app://signin/callback`; the scheme must be a reverse domain name.
+Staging accepts HTTPS callbacks only. A callback belongs to one product, whose
+website and app clients may share it, and must also be in the provider
+allowlist. Use the same policy origin and credential for the pre-registration
+and login Actions. Hosted sign-up events can leave out `redirect_uri`; a client
+with a registered callback is then enough to sign up, and the first sign-in
+still needs the exact callback. A verified interactive transaction binds
 the provider subject to an Identity ID and issues the starting product's
 ordinary role. Existing grants, revocations and account status remain
 authoritative. Staff tools and all privileged roles require approval.
