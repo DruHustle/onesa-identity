@@ -3,13 +3,13 @@
     "login": {
       "pageTitle": "Sign in | ${clientName}",
       "title": "Sign in to ${clientName}",
-      "description": "Enter your email and password.",
+      "description": " ",
       "signupActionLinkText": "Sign up"
     },
     "signup": {
       "pageTitle": "Create account | ${clientName}",
       "title": "Create your ${clientName} account",
-      "description": "Enter your email and choose a password.",
+      "description": " ",
       "loginActionLinkText": "Sign in",
       "email-in-use": "This email is already registered. Sign in instead.",
       "auth0-users-validation": "This email is already registered. Sign in instead."
@@ -17,18 +17,18 @@
     "login-id": {
       "pageTitle": "Sign in | ${clientName}",
       "title": "Sign in to ${clientName}",
-      "description": "Enter your email to continue.",
+      "description": " ",
       "signupActionLinkText": "Sign up"
     },
     "login-password": {
       "pageTitle": "Sign in | ${clientName}",
       "title": "Sign in to ${clientName}",
-      "description": "Enter your password to continue."
+      "description": " "
     },
     "signup-id": {
       "pageTitle": "Create account | ${clientName}",
       "title": "Create your ${clientName} account",
-      "description": "Enter your email to get started.",
+      "description": " ",
       "loginActionLinkText": "Sign in",
       "email-in-use": "This email is already registered. Sign in instead.",
       "auth0-users-validation": "This email is already registered. Sign in instead."
@@ -36,7 +36,7 @@
     "signup-password": {
       "pageTitle": "Create account | ${clientName}",
       "title": "Create your ${clientName} account",
-      "description": "Choose a password to finish signing up.",
+      "description": " ",
       "email-in-use": "This email is already registered. Sign in instead.",
       "auth0-users-validation": "This email is already registered. Sign in instead."
     }
@@ -45,13 +45,13 @@
     "login": {
       "pageTitle": "Anmelden | ${clientName}",
       "title": "Bei ${clientName} anmelden",
-      "description": "Gib deine E-Mail-Adresse und dein Passwort ein.",
+      "description": " ",
       "signupActionLinkText": "Konto erstellen"
     },
     "signup": {
       "pageTitle": "Konto erstellen | ${clientName}",
       "title": "Konto für ${clientName} erstellen",
-      "description": "Gib deine E-Mail-Adresse ein und wähle ein Passwort.",
+      "description": " ",
       "loginActionLinkText": "Anmelden",
       "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
       "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
@@ -59,18 +59,18 @@
     "login-id": {
       "pageTitle": "Anmelden | ${clientName}",
       "title": "Bei ${clientName} anmelden",
-      "description": "Gib deine E-Mail-Adresse ein.",
+      "description": " ",
       "signupActionLinkText": "Konto erstellen"
     },
     "login-password": {
       "pageTitle": "Anmelden | ${clientName}",
       "title": "Bei ${clientName} anmelden",
-      "description": "Gib dein Passwort ein."
+      "description": " "
     },
     "signup-id": {
       "pageTitle": "Konto erstellen | ${clientName}",
       "title": "Konto für ${clientName} erstellen",
-      "description": "Gib deine E-Mail-Adresse ein.",
+      "description": " ",
       "loginActionLinkText": "Anmelden",
       "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
       "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
@@ -78,7 +78,7 @@
     "signup-password": {
       "pageTitle": "Konto erstellen | ${clientName}",
       "title": "Konto für ${clientName} erstellen",
-      "description": "Wähle ein Passwort für dein Konto.",
+      "description": " ",
       "email-in-use": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an.",
       "auth0-users-validation": "Diese E-Mail-Adresse ist bereits registriert. Melde dich stattdessen an."
     }
